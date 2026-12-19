@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 山行钥匙原创图标：深色渐变底 + 「钥匙环里藏山峰」图形，不含任何厂商标志或文字。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- 背景：深墨绿对角渐变 + 左上角柔光 -->
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="0" android:startY="0"
+                android:endX="108" android:endY="108">
+                <item android:offset="0" android:color="#FF1B3A33"/>
+                <item android:offset="0.55" android:color="#FF122420"/>
+                <item android:offset="1" android:color="#FF0A1210"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M54,54m-46,0a46,46 0 1,1 92,0a46,46 0 1,1 -92,0"
+        android:fillColor="#0CFFFFFF"/>
+
+    <!-- 钥匙环（大环） -->
+    <path
+        android:pathData="M21,54 A17,17 0 1,1 55,54 A17,17 0 1,1 21,54"
+        android:fillColor="#00000000"
+        android:strokeLineCap="round"
+        android:strokeWidth="5.2">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:type="linear"
+                android:startX="21" android:startY="38"
+                android:endX="55" android:endY="70">
+                <item android:offset="0" android:color="#FF9AF0CB"/>
+                <item android:offset="1" android:color="#FF6FD6F2"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 钥匙环内的山峰 -->
+    <path
+        android:pathData="M28,61 L36,47 L41,54 L46,46 L50,61 Z"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.6">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="28" android:startY="46"
+                android:endX="50" android:endY="61">
+                <item android:offset="0" android:color="#FFB8F7DD"/>
+                <item android:offset="1" android:color="#FF6FD6F2"/>
+            </gradient>
+        </aapt:attr>
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:type="linear"
+                android:startX="28" android:startY="46"
+                android:endX="50" android:endY="61">
+                <item android:offset="0" android:color="#FFB8F7DD"/>
+                <item android:offset="1" android:color="#FF6FD6F2"/>
+                </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 钥匙杆 -->
+    <path
+        android:pathData="M56,54 L84,54"
+        android:fillColor="#00000000"
+        android:strokeLineCap="round"
+        android:strokeWidth="6.4">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:type="linear"
+                android:startX="56" android:startY="54"
+                android:endX="84" android:endY="54">
+                <item android:offset="0" android:color="#FF8DEAC6"/>
+                <item android:offset="1" android:color="#FF7CDBF5"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 钥匙齿 -->
+    <path android:pathData="M70,54 L70,64" android:fillColor="#00000000"
+        android:strokeColor="#FF86E3F1" android:strokeLineCap="round" android:strokeWidth="5.2"/>
+    <path android:pathData="M79,54 L79,61.5" android:fillColor="#00000000"
+        android:strokeColor="#FF86E3F1" android:strokeLineCap="round" android:strokeWidth="5.2"/>
+
+    <!-- 环内高光点 -->
+    <path android:pathData="M38,54m-2.2,0a2.2,2.2 0 1,1 4.4,0a2.2,2.2 0 1,1 -4.4,0"
+        android:fillColor="#33FFFFFF"/>
+</vector>

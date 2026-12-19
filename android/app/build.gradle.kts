@@ -1,0 +1,78 @@
+import java.util.Properties
+
+plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
+val releaseSigningFile = file(providers.gradleProperty("cherySigningProperties")
+    .orElse(providers.environmentVariable("CHERY_SIGNING_PROPERTIES"))
+    .getOrElse(System.getProperty("user.home") + "/.android/chery-control-release/signing.properties"))
+val releaseCredentials = Properties().apply {
+    if (releaseSigningFile.isFile) releaseSigningFile.inputStream().use { load(it) }
+}
+// Map keys are read from local/CI configuration; never stored in the repository.
+val mapConfigFile = file(providers.environmentVariable("CHERY_MAP_PROPERTIES")
+    .getOrElse(System.getProperty("user.home") + "/.android/chery-control-release/maps.properties"))
+val mapCredentials = Properties().apply { if(mapConfigFile.isFile) mapConfigFile.inputStream().use {load(it)} }
+fun webMapKey(): String = providers.environmentVariable("CHERY_AMAP_WEB_KEY")
+    .getOrElse(mapCredentials.getProperty("amapWebKey", "")).also {
+        require(it.isEmpty() || Regex("[A-Za-z0-9]{16,128}").matches(it)) {"Invalid local Web map key configuration"}
+    }
+fun webMapServiceHost(): String = providers.environmentVariable("CHERY_AMAP_WEB_SERVICE_HOST")
+    .getOrElse(mapCredentials.getProperty("amapWebServiceHost", "")).also {
+        require(it.isEmpty() || Regex("https://[A-Za-z0-9.-]+(?::443)?/_AMapService").matches(it)) {"Web map serviceHost must be an HTTPS proxy URL ending in /_AMapService"}
+    }
+
+val bundledVehicleSDKVersion = rootProject.file("../sdk/chery-vehicle-sdk/android/VERSION").readText().trim().also {
+    require(Regex("[0-9]+\\.[0-9]+\\.[0-9]+").matches(it)) {"Invalid bundled vehicle SDK version"}
+}
+android {
+    namespace = "io.github.cherycontrol"
+    compileSdk = 35
+    defaultConfig {
+        applicationId = "com.shanxing.carkey" // 通用开源版包名：可与官方 App 并存安装
+        minSdk = 26
+        targetSdk = 35
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        versionCode = 1_000_001
+        versionName = "0.1.0"
+        resValue("string", "vehicle_sdk_version", bundledVehicleSDKVersion)
+    }
+    compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+    kotlinOptions { jvmTarget = "17" }
+    // 旧版 Ingeek 蓝牙模块已移除；HomeKey 等兼容实现来自 src/noBle
+    sourceSets["main"].java.srcDir("src/noBle/java")
+    sourceSets["test"].resources.srcDir("../../sdk/chery-vehicle-sdk/android/src/main/assets")
+    sourceSets["test"].resources.srcDir("../../sdk/chery-vehicle-sdk/android/src/test/resources")
+    signingConfigs {
+        create("release") {
+            storeFile = file(releaseCredentials.getProperty("storeFile",
+                System.getProperty("user.home") + "/.android/chery-control-release/chery-control-release.p12"))
+            storePassword = releaseCredentials.getProperty("storePassword")
+            keyAlias = releaseCredentials.getProperty("keyAlias", "chery-control")
+            keyPassword = releaseCredentials.getProperty("keyPassword")
+            storeType = "PKCS12"
+        }
+    }
+    buildTypes {
+        debug {
+            // Local UI validation keeps the original certificate; map rendering still needs a Web Key.
+            if(providers.gradleProperty("cheryMapValidation").orNull=="true") signingConfig=signingConfigs.getByName("release")
+            resValue("string", "amap_web_key", webMapKey())
+            resValue("string", "amap_web_service_host", webMapServiceHost())
+        }
+        release {
+            resValue("string", "amap_web_key", webMapKey())
+            resValue("string", "amap_web_service_host", webMapServiceHost())
+            isMinifyEnabled = false
+            isDebuggable = false
+            signingConfig = signingConfigs.getByName("release")
+        }
+    }
+}
+dependencies {
+    implementation(project(":chery-sdk"))
+    implementation(project(":jetour-ble"))
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("junit:junit:4.13.2")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
+}
+

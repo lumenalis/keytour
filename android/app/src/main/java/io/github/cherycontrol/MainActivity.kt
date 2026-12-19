@@ -1,0 +1,1998 @@
+package io.github.cherycontrol
+
+import android.app.Activity
+import android.app.Dialog
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.Typeface
+import android.net.Uri
+import android.text.Editable
+import android.text.TextWatcher
+import android.text.InputType
+import android.view.*
+import android.view.inputmethod.InputMethodManager
+import android.widget.*
+import io.github.cheryvehiclesdk.CheryException
+import io.github.cheryvehiclesdk.CommandTicket
+import org.json.JSONObject
+import java.util.concurrent.Executors
+import kotlin.math.roundToInt
+
+class MainActivity: Activity() {
+    private val ui by lazy { UiKit(this) }
+    private val homeKey by lazy { HomeKey(this) }
+    private val handler=Handler(Looper.getMainLooper())
+    private lateinit var service: VehicleGateway
+    private lateinit var root: LinearLayout
+    private lateinit var scroll: ScrollView
+    private val preferences by lazy {getSharedPreferences("preferences",MODE_PRIVATE)}
+    private val smsCooldown by lazy {SmsCooldown({preferences.getLong(if(provider=="qq") "qq.smsCooldownUntil" else "smsCooldownUntil",0)},{check(preferences.edit().putLong(if(provider=="qq") "qq.smsCooldownUntil" else "smsCooldownUntil",it).commit())})}
+    private val provider get()=VehicleProviders.active(this)
+    private val miniLogin get()=provider=="chery" && CheryLoginSettings.mini(this)
+    private var deviceVerification=false
+    private var ready=false
+    private var initialSync=false
+    private var initialAccount: String?=null
+    private var needsVehicleList=false
+    private val garageCache by lazy { GarageCache(SecureStore(applicationContext)) }
+    private var busy=false
+    private var loggedIn=false
+    private var preview=false
+    private var cars=emptyList<JSONObject>()
+    private var permissions=VehiclePermissionProfile.from(JSONObject())
+    private var selected: JSONObject?=null
+        set(value) {
+            field=value
+            permissions=VehiclePermissionProfile.from(value ?: JSONObject())
+        }
+    private var restoredVIN: String?=null
+    private var snapshot=JSONObject()
+    private var smsMode=true
+    private var phone=""
+    private var secret=""
+    private var notice=""
+    private var noticeKind="info"
+    private var operationTitle="正在连接…"
+    private var activeAction: Action?=null
+    private var checkingGroup=""
+    private var foreground=false
+    private var interactionGeneration=0
+    private var temperature=24
+    private var minutes=10
+    private val climateByVIN=mutableMapOf<String,Pair<Int,Int>>()
+    private val previewStates=mutableMapOf<String,JSONObject>()
+    private var overlay: Dialog?=null
+    private var refreshQueued=false
+    private var refreshing=false
+    private var lastRefreshAt=0L
+    private var guideOpening=false
+    private var homeFileScope: String?=null
+    private var homeFileExport: String?=null
+    private var homeRestore: Pair<String,String>?=null
+    private var pendingSlider: io.github.cheryvehiclesdk.SliderSession?=null
+    private var homeCanvas: HomeCanvas?=null
+    private var studioTab="home"
+    private var appearanceStamp=""
+    private fun actionTitle(action: Action)=if(stsp() && action==Action.START) "启动发动机" else action.title
+    private fun stsp()=selected?.let(VehiclePresentation::stsp)==true
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        studioTab=state?.getString("studioTab")?.takeIf {it in listOf("home","vehicle","profile")} ?: "home"
+        homeFileScope=state?.getString("homeFileScope");homeFileExport=state?.getString("homeFileExport")
+        state?.getString("homeDraftScope")?.let {key->state.getString("homeDraft")?.let {homeRestore=key to it}}
+        DiagnosticLog.initialize(applicationContext)
+        runCatching {WidgetRefreshSchedule.ensure(this)}
+        restoredVIN=state?.getString("selectedVIN")
+        deviceVerification=provider=="zhiyun" && state?.getBoolean("deviceVerification",false)==true
+        phone=state?.getString("phone") ?: "";smsMode=state?.getBoolean("smsMode",true) ?: true
+        window.statusBarColor=ui.bg;window.navigationBarColor=ui.bg
+        if(android.os.Build.VERSION.SDK_INT>=30) window.setDecorFitsSystemWindows(false)
+        if(applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE!=0 && intent.getBooleanExtra("widget_preview",false)) getSharedPreferences("widget_debug",MODE_PRIVATE).edit().putBoolean("enabled",true).commit()
+        preview=applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE!=0 && (intent.getBooleanExtra("preview",false)||intent.getBooleanExtra("preview_login",false))
+        if(preview) {
+            ready=true;seedPreview();loggedIn=!intent.getBooleanExtra("preview_login",false);render(false)
+        } else {
+            restoreSession()
+        }
+    }
+
+    // Resolve the local session before constructing either the login form or its captcha WebView.
+    private fun restoreSession() {
+        val splash=FrameLayout(this).apply { setBackgroundColor(ui.bg) }
+        splash.addView(ImageView(this).apply {
+            setImageResource(R.drawable.app_icon)
+            contentDescription=getString(R.string.app_name)
+            background=ui.shape(radius=18)
+            clipToOutline=true
+        },FrameLayout.LayoutParams(ui.dp(68),ui.dp(68),Gravity.CENTER))
+        setContentView(splash)
+        val channel=provider
+        val preferred=restoredVIN
+        var gateway: VehicleGateway?=null
+        var signedIn=false
+        var account: String?=null
+        var garage: GarageCache.Garage?=null
+        var failure: Exception?=null
+        VehicleExecution.execute({
+            try {
+                val local=VehicleProviders.service(applicationContext,channel)
+                gateway=local
+                signedIn=local.restore()
+                if(signedIn) {
+                    garage=runCatching {
+                        val followed=runCatching {WidgetFollow.target(applicationContext)}.getOrNull()
+                        val tag=local.accountTag()
+                        account=tag
+                        garageCache.read(channel,tag,preferred,followed)
+                    }.getOrNull()
+                } else {
+                    runCatching {HomeQuickActions(applicationContext).synchronize(channel,emptyList(),local,false)}
+                }
+            } catch(e: Exception) {failure=e}
+        },{
+            runOnUiThread {
+                if(isFinishing || isDestroyed) return@runOnUiThread
+                if(provider!=channel) {recreate();return@runOnUiThread}
+                gateway?.let { service=it }
+                ready=failure==null && ::service.isInitialized
+                loggedIn=ready && signedIn
+                if(loggedIn) {
+                    garage?.let(::showGarage)
+                    initialAccount=account
+                    initialSync=true
+                    task(if(snapshot.length()>0) "上次车况 · 正在更新" else "正在同步车辆…",{loadCars()})
+                } else {
+                    failure?.let {notice=VehicleService.message(it);noticeKind="error"}
+                    render(false)
+                }
+                showFreeNotice()
+            }
+        })
+    }
+    override fun onSaveInstanceState(out: Bundle) {out.putString("studioTab",studioTab);out.putString("homeFileScope",homeFileScope);out.putString("homeFileExport",homeFileExport);homeCanvas?.state()?.let {out.putString("homeDraftScope",homeCanvas?.scope);out.putString("homeDraft",it)};out.putBoolean("deviceVerification",deviceVerification);out.putString("phone",phone);out.putString("selectedVIN",selected?.optString("vin"));out.putBoolean("smsMode",smsMode);super.onSaveInstanceState(out)}
+    @Deprecated("Platform back callback") override fun onBackPressed() {if(homeCanvas?.editing==true) homeCanvas?.exit() else if(loggedIn && studioTab!="home") {studioTab="home";render(false)} else super.onBackPressed()}
+    override fun onDestroy() {pendingSlider?.cancel();pendingSlider=null;io.github.cheryvehiclesdk.SliderCaptchaDialog.clearPrepared();handler.removeCallbacksAndMessages(null);overlay?.dismiss();super.onDestroy()}
+    override fun onResume() {
+        super.onResume();foreground=true
+        homeKey.resume()
+        val stamp=AppTheme.hex(this)+getSharedPreferences("appearance",MODE_PRIVATE).all.toString()
+        if(appearanceStamp!=stamp) {appearanceStamp=stamp;if(::scroll.isInitialized) render()}
+        if(ready && loggedIn && !initialSync && overlay?.isShowing!=true) requestRefresh()
+        maybeShowControlGuide()
+    }
+    override fun onPause() {homeKey.pause();foreground=false;interactionGeneration++;super.onPause()}
+    private fun pending(): CommandTicket?=if(ready && !preview && ::service.isInitialized) service.pending else null
+    private fun supported()=selected?.optString("platform") in listOf("0","1","2","zhiyun","qq")
+    private fun canControl()=homeCanvas?.editing!=true && ready && !busy && !needsVehicleList && supported() && pending()==null
+    private fun seedPreview() {
+        cars=listOf(JSONObject().put("vin","LVTDEMA1234567890").put("vehicleName","瑞虎 8 PRO").put("platform",0),JSONObject().put("vin","LVTDEMA1234567891").put("vehicleName","探索 06").put("platform",1))
+        if(intent.getBooleanExtra("preview_electric",false)) cars[0].put("powerType",1).put("vehicleName","纯电车型演示")
+        if(intent.getBooleanExtra("preview_stsp",false)) cars[0].put("platform",2).put("powerType",2).put("vehicleName","STSP混动车型演示")
+        if(provider=="qq") cars=cars.map {JSONObject(it.toString()).put("platform","qq").put("vehicleName","QQ3演示车")}
+        if(provider=="qq") {temperature=25;minutes=5}
+        selected=cars[0];snapshot=previewState()
+        if(VehiclePresentation.electric(selected!!)) snapshot.put("electricitySurplus",39).put("pureElectricRange",201).put("electricitymileageCltc",258).put("electricitymileageWltc",215).put("oilSurplus",65535)
+    }
+    private fun previewState(): JSONObject {
+        val vin=selected!!.getString("vin")
+        val result=previewStates.getOrPut(vin) {JSONObject().put("doorLock","0").put("engineState","0").put("airState","1").put("windowStatus","0").put("oilSurplus","76").put("mileageSurplus","528").put("odometer","12860").put("time","演示 · 08:55")}
+        if(intent.getBooleanExtra("preview_telemetry",false)) result.put("leftFrontTyrekPa",246).put("rightFrontTyrekPa",255).put("leftRearTyrekPa",248).put("rightRearTyrekPa",249).put("lFrontTyreTemp",24).put("rFrontTyreTemp",25).put("lRearTyreTemp",23).put("rRearTyreTemp",24).put("frontLeftDoor","1").put("frontRightDoor","0").put("backLeftDoor","0").put("backRightDoor","0").put("trunkDoor","0")
+        if(intent.getBooleanExtra("preview_stsp",false)) result.put("electricitySurplus",70.4).put("electricitymileage",135)
+        if(provider=="qq") result.put("electricitySurplus",62).put("pureElectricRange",218)
+        if(intent.getBooleanExtra("preview_telemetry",false)) result.put("frontLeftWindowState",1).put("frontRightWindowState",2).put("backLeftWindowState",2).put("backRightWindowState",2).put("averageFuel","8.4")
+        return VehiclePresentation.snapshot(result,selected!!.optString("platform"))
+    }
+    private fun task(title: String,work: ()->Unit,done: ()->Unit={}) {
+        if(busy) return
+        busy=true;operationTitle=title;render()
+        var failure: Exception?=null
+        VehicleExecution.execute({
+            try {work()} catch(e: Exception) {
+                failure=e
+                if(e is SessionExpiredException) runCatching {garageCache.clear(provider)}
+            }
+            runCatching {VehicleWidgetProvider.renderAll(this)}
+            if(::service.isInitialized && !preview) runCatching {HomeQuickActions(this).synchronize(provider,cars,service,loggedIn)}
+        },{
+            runOnUiThread {
+                if(isFinishing || isDestroyed) return@runOnUiThread
+                busy=false;activeAction=null;sceneRunning=false;initialSync=false;initialAccount=null
+                failure?.let {
+                    if(it is io.github.cheryvehiclesdk.ZhiyunException && it.code=="0843") {deviceVerification=true;smsCooldown.clear();secret=""}
+                    if(it is SessionExpiredException) {loggedIn=false;cars=emptyList();selected=null;snapshot=JSONObject();climateByVIN.clear();refreshQueued=false}
+                    notice=VehicleService.message(it);noticeKind=if(pending()!=null) "pending" else "error"
+                }
+                render()
+                if(failure==null) done()
+                if(refreshQueued && !refreshing) {refreshQueued=false;requestRefresh()}
+            }
+        })
+    }
+    private fun saveOfflineCache() {
+        if (preview || !loggedIn) return
+        runCatching {
+            garageCache.save(provider,service.accountTag(),cars,selected?.optString("vin").orEmpty(),snapshot)
+            val legacy=getSharedPreferences("chery_offline_cache", MODE_PRIVATE)
+            if(legacy.contains("cars_$provider")) legacy.edit().remove("cars_$provider")
+                .remove("selected_$provider").remove("snapshot_$provider").apply()
+        }
+    }
+    private fun showGarage(garage: GarageCache.Garage) {
+        cars=garage.cars
+        selected=garage.selected
+        snapshot=garage.snapshot
+        if(provider=="qq") {temperature=25;minutes=5}
+    }
+    private fun refreshSelected(justListed: Boolean=false) {
+        val car=selected ?: return
+        val vin=car.getString("vin")
+        val gateway=service
+        permissions=VehiclePermissionProfile.from(car)
+        val listedGateway=if(justListed) gateway as? VehicleService else null
+        if(listedGateway!=null) acceptSnapshot(vin,listedGateway.stateAfterListing(car)) else readSnapshot(vin)
+        if("permissions" !in VehicleData.keys(car)) return
+        val response=try {
+            if(listedGateway!=null) listedGateway.permissions(vin) else gateway.readData("permissions",vin)
+        } catch(e: SessionExpiredException) {
+            throw e
+        } catch(_: Exception) {
+            // A permissions outage must not discard a valid vehicle snapshot.
+            return
+        }
+        if(selected===car && loggedIn && service===gateway)
+            permissions=VehiclePermissionProfile.from(car,response)
+    }
+    private fun readSnapshot(vin: String)=acceptSnapshot(vin,service.state(vin))
+    private fun acceptSnapshot(vin: String,fresh: JSONObject): JSONObject {
+        runCatching {WidgetStore.cacheSnapshot(this,vin,fresh)}
+        if(selected?.optString("vin")==vin) {
+            snapshot=fresh
+            saveOfflineCache()
+        }
+        return fresh
+    }
+    private fun invalidateSnapshot(vin: String) {
+        val empty=JSONObject()
+        if(selected?.optString("vin")==vin) {snapshot=empty;saveOfflineCache()}
+        runCatching {WidgetStore.cacheSnapshot(this,vin,empty,"车况未取得，请刷新")}
+    }
+    private fun loadCars() {
+        val account=service.accountTag()
+        val followed=runCatching {WidgetFollow.target(this)}.getOrNull()?.takeIf {
+            it.optString("provider")==provider && it.optString("account")==account
+        }
+        val oldVin=selected?.optString("vin")
+        val previous=oldVin ?: restoredVIN ?: followed?.optString("vin")
+        cars=try {service.vehicles()} catch(e: Exception) {
+            if(e is SessionExpiredException) throw e
+            needsVehicleList=true
+            if(selected==null) showGarage(garageCache.read(provider,account,previous,null) ?: throw e)
+            showOfflineNotice()
+            return
+        }
+        needsVehicleList=false
+        selected=cars.firstOrNull {it.optString("vin")==previous} ?: cars.singleOrNull()
+        val vin=selected?.optString("vin")
+        if(vin==null || vin!=oldVin) snapshot=JSONObject()
+        if(provider=="qq") {temperature=25;minutes=5}
+        if(supported()) {
+            if(initialSync && vin!=oldVin) runOnUiThread {
+                if(initialSync && !isDestroyed && !isFinishing) render(false)
+            }
+            try {
+                refreshSelected(justListed=true)
+            } catch(e: Exception) {
+                if(e is SessionExpiredException) throw e
+                // Keep the authoritative list. Only the selected vehicle's snapshot may be reused.
+                if(snapshot.length()==0 && vin!=null) {
+                    snapshot=garageCache.read(provider,account,vin,null)?.snapshot ?: JSONObject()
+                }
+                saveOfflineCache()
+                showOfflineNotice()
+            }
+        } else {
+            snapshot=JSONObject()
+            saveOfflineCache()
+        }
+        lastRefreshAt=android.os.SystemClock.elapsedRealtime()
+    }
+    private fun showOfflineNotice() {
+        notice=when {
+            needsVehicleList -> "车辆列表未更新，暂时无法控车，请下拉刷新"
+            snapshot.length()>0 -> "车况更新失败，显示上次车况"
+            else -> "暂时无法更新车况，请稍后重试"
+        }
+        noticeKind="info"
+    }
+    private fun requestRefresh() {
+        if(!loggedIn || !supported() || refreshing || initialSync) return
+        if(busy) {refreshQueued=true;return}
+        if(android.os.SystemClock.elapsedRealtime()-lastRefreshAt<700) return
+        refresh(false)
+    }
+    private fun refresh(manual: Boolean=true) {
+        if(!supported() || busy) return
+        if(preview) {snapshot=previewState();if(manual) {notice="演示车况已刷新";noticeKind="success"};render();return}
+        refreshing=true
+        task("正在刷新车况…",{
+            try {
+                if(needsVehicleList) {notice="";loadCars()}
+                else {refreshSelected();if(manual) {notice="车况已刷新";noticeKind="success"}}
+            }
+            finally {lastRefreshAt=android.os.SystemClock.elapsedRealtime();refreshing=false;refreshQueued=false}
+        })
+    }
+    private fun render(preserveScroll: Boolean=true) {
+        val y=if(preserveScroll && ::scroll.isInitialized) scroll.scrollY else 0
+        scroll=RefreshScrollView(this).apply {canRefresh={loggedIn && studioTab!="profile" && !busy && supported()};onRefresh={refresh()};setBackgroundColor(ui.bg);isFillViewport=true;clipToPadding=true;overScrollMode=View.OVER_SCROLL_IF_CONTENT_SCROLLS}
+        paintHomeBackground(ui.bg,ui.white)
+        root=ui.column().apply {setPadding(ui.dp(18),ui.dp(12),ui.dp(18),ui.dp(24));layoutTransition=null}
+        scroll.addView(root)
+        if(loggedIn) {
+            val shell=ui.column().apply {setBackgroundColor(ui.bg)}
+            shell.addView(scroll,LinearLayout.LayoutParams(-1,0,1f));shell.addView(studioNavigation())
+            setContentView(shell);ui.fitSystemBars(this,shell)
+        } else setContentView(scroll)
+        if(!loggedIn && android.os.Build.VERSION.SDK_INT>=30) {
+            scroll.setOnApplyWindowInsetsListener {v,insets ->
+                val bars=insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
+                v.setPadding(bars.left,bars.top,bars.right,bars.bottom);insets
+            }
+            scroll.requestApplyInsets()
+        }
+        if(!preview && ready && !busy && (!loggedIn || !needsVehicleList) && ::service.isInitialized) runCatching {
+            val car=selected
+            val target=if(loggedIn && car!=null && supported()) JSONObject().put("provider",provider).put("account",service.accountTag()).put("vin",car.getString("vin")).put("name",carName(car)).put("car",JSONObject(car.toString())).put("temperature",temperature).put("minutes",minutes) else null
+            WidgetFollow.sync(this,target,snapshot)
+        }
+        if(!preview && ready && !busy) {
+            val car=selected?.takeIf {loggedIn && provider=="chery" && !miniLogin}
+            homeKey.select(car,car?.let {carName(it)}.orEmpty(),car?.let {service.accountTag()}.orEmpty())
+        }
+        if(initialSync && selected==null && studioTab!="profile") {
+            ui.label(root,if(studioTab=="vehicle") "车辆" else "爱车",25f,ui.white,true)
+            ui.space(root,18)
+            noticeView(root)
+        } else if(loggedIn) when(studioTab) {"vehicle"->studioVehicle();"profile"->profileContent(root,null);else->dashboard()} else loginPage()
+        scroll.post {scroll.scrollTo(0,y);maybeShowControlGuide()}
+    }
+    private fun maybeShowControlGuide() {
+        if(homeCanvas?.editing==true || isFinishing || isDestroyed || !foreground || guideOpening || !ready || !loggedIn || !supported() || busy || VehicleExecution.isBusy || overlay?.isShowing==true || pending()!=null) return
+        if(!preview && !preferences.getBoolean("freeNoticeAcknowledged.v1",false)) return
+        if(getSharedPreferences("control_guide",MODE_PRIVATE).getBoolean("seen.v1",false)) return
+        guideOpening=true
+        startActivity(Intent(this,ControlGuideActivity::class.java).putExtra("stsp",stsp()))
+    }
+    private fun noticeView(parent: LinearLayout) {
+        if(notice.isBlank() && !busy) return
+        val color=when(noticeKind) {"error"->ui.red;"pending"->ui.orange;else->ui.mint}
+        val panel=ui.panel(14,Color.argb(20,Color.red(color),Color.green(color),Color.blue(color)),16).apply {tag="home-status"}
+        val row=ui.row()
+        if(busy) row.addView(ProgressBar(this).apply {indeterminateTintList=ColorStateList.valueOf(ui.mint)},LinearLayout.LayoutParams(ui.dp(20),ui.dp(20)))
+        else row.addView(ui.icon(if(noticeKind=="error") R.drawable.ic_error else R.drawable.ic_check,20,color))
+        ui.gap(row,10);ui.weighted(row,ui.text(if(busy) operationTitle else notice,13f,color));panel.addView(row)
+        if(busy && sceneRunning) {
+            ui.space(panel,10)
+            panel.addView(ui.action(if(sceneCancelled) "正在停止后续步骤" else "停止组合",false,!sceneCancelled) {sceneCancelled=true;render()})
+        }
+        parent.addView(panel);ui.space(parent,14)
+    }
+    private fun loginPage() {
+        if(provider=="chery") runCatching {io.github.cheryvehiclesdk.SliderCaptchaDialog.prepare(this)}
+        ui.space(root,36)
+        val brand=ui.row();brand.addView(ImageView(this).apply {setImageResource(R.drawable.app_icon);clipToOutline=true;background=ui.shape(radius=11)},LinearLayout.LayoutParams(ui.dp(40),ui.dp(40)))
+        ui.gap(brand,12);brand.addView(ui.text(getString(R.string.app_name),18f,ui.white,true));root.addView(brand);ui.space(root,28)
+        ui.label(root,"连接你的爱车",34f,ui.white,true);ui.space(root,12)
+        ui.label(root,when(provider) {"jetour"->"捷途账号 · 密码 / 短信登录";"qq"->"奇瑞QQ · 图片验证与短信登录";"zhiyun"->"智云互联 · 短信登录";else->"奇瑞账号 · NTSP / DTSP"},13f,ui.secondary);ui.space(root,16)
+        val providerCard=ui.panel(0)
+        providerCard.addView(ui.listRow("车辆服务：${VehicleProviders.title(provider)}","点击切换账号体系",R.drawable.ic_car,!busy) {chooseProvider()})
+        root.addView(providerCard);ui.space(root,16)
+        if(deviceVerification) {ui.label(root,"需要验证本机：先获取设备验证码，验证后重新获取登录码。",13f,ui.orange);ui.space(root,12)}
+        val tabs=ui.row().apply {background=ui.shape(ui.card,12);setPadding(ui.dp(4),ui.dp(4),ui.dp(4),ui.dp(4))}
+        (if(provider in setOf("zhiyun","qq") || miniLogin) listOf("验证码登录") else listOf("验证码登录","密码登录")).forEachIndexed {i,title ->
+            val chosen=if(i==0) smsMode else !smsMode
+            val tab=ui.text(title,14f,if(chosen) ui.white else ui.secondary,chosen).apply {isSelected=chosen;gravity=Gravity.CENTER;minHeight=ui.dp(38);if(chosen) background=ui.shape(ui.accentSurface,9)}
+            ui.interactive(tab,!busy) {smsMode=i==0;secret="";notice="";render()};ui.weighted(tabs,tab)
+        };root.addView(tabs);ui.space(root,20)
+        val fields=ui.panel(4)
+        val phoneField=entry("11 位手机号",InputType.TYPE_CLASS_PHONE).apply {setText(phone);setAutofillHints(View.AUTOFILL_HINT_USERNAME)}
+        fields.addView(phoneField,LinearLayout.LayoutParams(-1,ui.dp(57)));ui.line(fields,16)
+        val inputRow=ui.row()
+        val secretField=entry(if(smsMode) "短信验证码" else "账号密码",if(smsMode) InputType.TYPE_CLASS_NUMBER else InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD).apply {setText(secret);setAutofillHints(if(smsMode) "smsOTPCode" else View.AUTOFILL_HINT_PASSWORD)}
+        ui.weighted(inputRow,secretField,57)
+        val send=ui.text("获取验证码",13f,ui.mint,true).apply {gravity=Gravity.CENTER;minHeight=ui.dp(48);setPadding(ui.dp(8),0,ui.dp(12),0)}
+        val submit=ui.action(if(deviceVerification) "验证本机" else if(smsMode) "验证码登录" else "密码登录",true,false) {
+            if(busy) return@action
+            val value=secret;secret="";(getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(secretField.windowToken,0)
+            if(preview) {loggedIn=true;notice="";render(false)}
+            else task("正在安全登录…",{
+                if(provider=="zhiyun" && deviceVerification) {service.verifyDevice(phone.trim(),value);deviceVerification=false;smsCooldown.clear();notice="本机验证完成，请重新获取登录验证码"}
+                else {service.login(phone.trim(),value,smsMode);loggedIn=true;notice="";selected=null;loadCars()}
+            })
+        }
+        fun validity() {
+            val validPhone=Regex("[0-9]{11}").matches(phone.trim())
+            val validSecret=if(smsMode) secret.length>=4 && secret.isNotBlank() else secret.isNotEmpty()
+            submit.isEnabled=ready && !busy && validPhone && validSecret;submit.alpha=if(submit.isEnabled) 1f else .4f
+            send.isEnabled=ready && !busy && validPhone && smsCooldown.remainingSeconds()==0;send.alpha=if(send.isEnabled) 1f else .45f
+            send.text=if(smsCooldown.remainingSeconds()>0) "${smsCooldown.remainingSeconds()}s 后重发" else "获取验证码"
+        }
+        phoneField.addTextChangedListener(watcher {if(phone!=it) {phone=it;secret="";secretField.setText("")};validity()})
+        secretField.addTextChangedListener(watcher {secret=it;validity()})
+        if(smsMode) {
+            send.setOnClickListener {requestSMS()};inputRow.addView(send)
+            handler.postDelayed(object: Runnable {override fun run() {if(isDestroyed || !send.isAttachedToWindow) return;validity();handler.postDelayed(this,1000)}},1000)
+        }
+        fields.addView(inputRow);root.addView(fields);ui.space(root,18)
+        noticeView(root);root.addView(submit);validity();ui.space(root,16)
+        val links=ui.row().apply {gravity=Gravity.CENTER}
+        val update=ui.text("版本与更新",13f,ui.secondary,true).apply {gravity=Gravity.CENTER;minHeight=ui.dp(44);setPadding(ui.dp(14),ui.dp(8),ui.dp(14),ui.dp(8))}
+        ui.interactive(update) {openUpdates()}
+        links.addView(update)
+        root.addView(links);ui.space(root,16);ui.label(root,"非官方独立客户端。密码和验证码仅用于本次登录，不会保存；凭证安全保存在本机。",12f,ui.secondary)
+        if(!ready && !busy) root.addView(ui.action("重新初始化") {recreate()})
+    }
+    private fun watcher(change: (String)->Unit)=object: TextWatcher {override fun beforeTextChanged(s: CharSequence?,start: Int,count: Int,after: Int) {};override fun onTextChanged(s: CharSequence?,start: Int,before: Int,count: Int) {change(s.toString())};override fun afterTextChanged(s: Editable?) {}}
+    private fun entry(hintText: String,type: Int)=EditText(this).apply {
+        hint=hintText;inputType=type;setSingleLine();textSize=16f;setTextColor(ui.white);setHintTextColor(ui.secondary);background=null
+        setPadding(ui.dp(16),ui.dp(12),ui.dp(12),ui.dp(12));isEnabled=!busy;imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+    }
+    private fun requestSMS() {
+        if(busy || pendingSlider!=null || smsCooldown.remainingSeconds()>0)return
+        if(provider=="qq") {requestQQImage();return}
+        val target=phone.trim();val targetProvider=provider;val targetMini=miniLogin;val generation=interactionGeneration
+        var needsSlider=false
+        try {smsCooldown.begin()} catch(_:Exception) {notice="冷却状态保存失败，请重试";noticeKind="error";render();return}
+        task("正在发送验证码…",{
+            try {
+                if(preview && intent.getBooleanExtra("preview_sms_captcha",false))throw LoginRequestFailure("获取短信验证码失败",200,"400","滑动验证失败")
+                if(!preview) {if(targetProvider=="zhiyun" && deviceVerification)service.sendDeviceCode(target) else service.sms(target,null)}
+                notice="验证码请求已受理，请查收短信。";noticeKind="success"
+            } catch(e:Exception) {
+                if(targetProvider=="chery" && SmsFailurePolicy.requiresSlider(e)) {smsCooldown.clear();needsSlider=true;notice="服务端要求安全验证，请完成滑块后获取短信。";noticeKind="info"}
+                else {val outcome=SmsFailurePolicy.outcome(e);if(outcome==SmsFailurePolicy.Outcome.REJECTED)smsCooldown.clear();notice=when(outcome) {SmsFailurePolicy.Outcome.RATE_LIMITED->SmsFailurePolicy.limitHint;SmsFailurePolicy.Outcome.REJECTED->VehicleService.message(e);else->VehicleService.message(e)+"；短信可能已发送，请查收并等待倒计时。不会自动重发。"};noticeKind="error"}
+            }
+        },{
+            if(needsSlider && foreground && generation==interactionGeneration && provider==targetProvider && phone.trim()==target && miniLogin==targetMini)requestCherySlider()
+        })
+    }
+    private fun requestCherySlider() {
+        if(pendingSlider!=null || busy || smsCooldown.remainingSeconds()>0)return
+        val target=phone.trim();val mini=miniLogin
+        val session=runCatching {io.github.cheryvehiclesdk.SliderSession(target)}.getOrElse {notice="请输入11位手机号";render();return}
+        pendingSlider=session
+        try {
+            overlay=io.github.cheryvehiclesdk.SliderCaptchaDialog.show(this,session) {result->
+                if(pendingSlider!==session) {session.cancel();return@show}
+                pendingSlider=null;overlay=null
+                if(isDestroyed || isFinishing || !foreground || provider!="chery" || phone.trim()!=target || miniLogin!=mini || busy || smsCooldown.remainingSeconds()>0) {session.cancel();return@show}
+                result.fold({completed->
+                    if(completed!==session || completed.status!="verified") {session.cancel();notice="验证已过期，未发送短信";render();return@fold}
+                    try {smsCooldown.begin()} catch(_:Exception) {session.cancel();notice="冷却状态保存失败，未发送短信";render();return@fold}
+                    task("正在发送验证码…",{
+                        if(session.status!="verified") {smsCooldown.clear();notice="验证已过期，未发送短信，请重新获取";noticeKind="info";return@task}
+                        try {
+                            if(preview) {session.cancel();notice="演示：滑块已完成，未发送短信"} else {service.smsSlider(target,session);notice="验证码请求已受理，请查收短信。"}
+                            noticeKind="success"
+                        } catch(e:Exception) {
+                            val outcome=SmsFailurePolicy.outcome(e)
+                            if(outcome==SmsFailurePolicy.Outcome.REJECTED)smsCooldown.clear()
+                            notice=when(outcome) {SmsFailurePolicy.Outcome.RATE_LIMITED->SmsFailurePolicy.limitHint;SmsFailurePolicy.Outcome.REJECTED->VehicleService.message(e);else->VehicleService.message(e)+"；短信可能已发送，请查收并等待倒计时，不会自动重发。"};noticeKind="error"
+                        }
+                    })
+                },{error->session.cancel();notice=SliderFailureFeedback.message(error);noticeKind=if(SliderFailureFeedback.cancelled(error)) "info" else "error";render()})
+            }
+        } catch(_:Exception) {pendingSlider=null;session.cancel();notice="无法打开滑块验证，请更新 Android System WebView 后重试。";noticeKind="error";render()}
+    }
+    private fun requestQQImage() {
+        val target=phone.trim();val generation=interactionGeneration
+        if(!Regex("[0-9]{11}").matches(target)) return
+        var image: android.graphics.Bitmap?=null
+        task("正在获取QQ图片验证码…",{image=if(preview) QQImageDialog.demo() else QQImageDialog.decode(service.imageChallenge(target))},{
+            if(!foreground || generation!=interactionGeneration || provider!="qq" || phone.trim()!=target) return@task
+            image?.let {overlay=QQImageDialog.show(this,it) {answer->
+                if(!foreground || generation!=interactionGeneration || provider!="qq" || phone.trim()!=target || busy || smsCooldown.remainingSeconds()>0) return@show
+                try {smsCooldown.begin()} catch(_: Exception) {notice="冷却状态保存失败";render();return@show}
+                task("正在发送QQ登录短信…",{
+                    try {if(!preview) service.sms(target,JSONObject().put("imageCode",answer));notice=if(preview) "演示：未发送短信" else "短信请求已受理，请查收";noticeKind="success"}
+                    catch(e: Exception) {val outcome=SmsFailurePolicy.outcome(e);if(outcome==SmsFailurePolicy.Outcome.REJECTED) smsCooldown.clear();notice=if(outcome==SmsFailurePolicy.Outcome.RATE_LIMITED) SmsFailurePolicy.limitHint else VehicleService.message(e)+(if(outcome==SmsFailurePolicy.Outcome.UNCERTAIN) "；短信可能已发送，不会自动重发" else "");noticeKind="error"}
+                })
+            }}
+        })
+    }
+    private fun bindQQVehicle() {
+        if(provider!="qq" || busy) return
+        val input=EditText(this).apply {hint="已授权车辆完整17位VIN";setSingleLine();filters=arrayOf(android.text.InputFilter.AllCaps(),android.text.InputFilter.LengthFilter(17))}
+        val d=android.app.AlertDialog.Builder(this).setTitle("绑定已授权QQ车辆").setMessage("QQ暂不能自动获取车辆。请输入本人已授权车辆的17位VIN，验证车况后保存本地绑定；不会新增服务端授权。").setView(input).setNegativeButton("取消",null).setPositiveButton("验证并绑定",null).create()
+        d.setOnShowListener {d.getButton(-1).setOnClickListener {val vin=input.text.toString().trim();if(!Regex("[A-HJ-NPR-Z0-9]{17}").matches(vin)) input.error="请输入有效VIN" else {d.dismiss();task("正在核对QQ车辆…",{if(preview) {notice="演示模式不绑定真实车辆";return@task};service.bindAuthorizedVehicle(vin);restoredVIN=vin;loadCars()})}}};d.show()
+    }
+    private fun paintHomeBackground(color: Int,foreground: Int) {
+        scroll.setBackgroundColor(color);window.statusBarColor=color;window.navigationBarColor=color
+        val light=Color.red(color)*.299+Color.green(color)*.587+Color.blue(color)*.114>160
+        val decor=window.decorView
+        if(android.os.Build.VERSION.SDK_INT>=30) {
+            val mask=WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            fun applyBars() {decor.windowInsetsController?.setSystemBarsAppearance(if(light)mask else 0,mask)}
+            applyBars();if(decor.windowInsetsController==null)decor.post {applyBars()}
+        }
+        else {val mask=View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;window.decorView.systemUiVisibility=(window.decorView.systemUiVisibility and mask.inv()) or if(light) mask else 0}
+        if(::root.isInitialized) {
+            ((root.findViewWithTag<View>("home-recovery") as? LinearLayout)?.getChildAt(0) as? TextView)?.setTextColor(foreground)
+            if(light) {root.findViewWithTag<View>("home-status")?.background=ui.shape(ui.card);for(i in 0 until root.childCount) {val child=root.getChildAt(i);if(child is TextView && child.tag=="home-warning")child.setTextColor(0xFF874000.toInt())}}
+        }
+    }
+    private fun homeScope()=provider+":"+(if(preview) "preview" else initialAccount ?: service.accountTag())+":"+(selected?.optString("vin") ?: "none")
+    private fun homeControls(block: HomeBlock)=ControlArea(this,homeScope()+(if(block.kind=="legacy_custom") "" else ":home:"+block.id),selected!!.optString("platform"),{if(homeCanvas?.editing!=true) executeConfigured(it)},{render()},VehiclePresentation.electric(selected!!),snapshot,checkingGroup.ifEmpty {activeAction?.let(WidgetToggle::group).orEmpty()},permissions)
+    private fun stspFeatures() {
+        overlay=showSheet("STSP 模式与能源") {body,dialog->
+            val list=ui.column().apply {background=ui.shape(ui.tileSurface,14,ui.border);clipToOutline=true}
+            STSPFeatureOptions.names.entries.forEachIndexed {idx,(feature,title)->
+                if(idx>0) ui.line(list,52)
+                val icon=when {
+                    feature.contains("cool") || feature.contains("warm") || feature.contains("clean") || feature.contains("steril") || feature.contains("health") -> R.drawable.ic_fan
+                    feature.contains("power") || feature.contains("charge") || feature.contains("discharge") -> R.drawable.ic_power
+                    feature.contains("light") -> R.drawable.ic_find
+                    else -> R.drawable.ic_car
+                }
+                list.addView(ui.listRow(title,"选择参数后核对发送",icon,canControl()) {
+                    dialog.dismiss();val action=STSPFeatureOptions.PREFIX+feature
+                    overlay=showSheet(title) {form,picker->
+                        ui.label(form,STSPFeatureOptions.hint(action),13f,ui.orange);ui.space(form,14)
+                        val fields=STSPFeatureOptions.spec(action)!!.getJSONObject("fields");val read=linkedMapOf<String,()->Int?>()
+                        fields.keys().forEach {k->
+                            val choices=ControlParameterOptions.choices(action,k)!!
+                            ui.label(form,when(k) {"enabled"->"开关";"soc"->"充电上限";else->"灯效方案"},13f,ui.secondary,true);ui.space(form,6)
+                            val spinner=ui.spinner(listOf("请选择")+choices.map {it.second})
+                            form.addView(spinner,LinearLayout.LayoutParams(-1,ui.dp(48)));ui.space(form,12)
+                            read[k]={choices.getOrNull(spinner.selectedItemPosition-1)?.first?.toInt()}
+                        }
+                        ui.space(form,8);form.addView(ui.action("核对并继续",true,canControl()) {val parameters=JSONObject();read.forEach {(k,r)->r()?.let {parameters.put(k,it)}};val c=ConfiguredControl(title=title,action=action,parameters=STSPFeatureOptions.normalized(action,parameters));runCatching {ConfiguredControl.validate(c,"2")}.fold({picker.dismiss();executeConfigured(c)},{Toast.makeText(this,it.message ?: "请选择完整参数",Toast.LENGTH_LONG).show()})})
+                    }
+                })
+            }
+            body.addView(list)
+        }
+    }
+    private fun studioNavigation(): View {
+        val container=ui.column().apply {setBackgroundColor(ui.card);elevation=ui.dp(4).toFloat()}
+        container.addView(View(this).apply {setBackgroundColor(ui.border)},LinearLayout.LayoutParams(-1,ui.dp(1)))
+        val nav=ui.row().apply {setPadding(ui.dp(12),ui.dp(6),ui.dp(12),ui.dp(6))}
+        listOf(Triple("home","爱车",R.drawable.ic_car),Triple("vehicle","车辆",R.drawable.ic_grid),Triple("profile","我的",R.drawable.ic_person)).forEach {(key,title,icon)->
+            val active=studioTab==key
+            val tab=ui.column().apply {gravity=Gravity.CENTER;minimumHeight=ui.dp(52);contentDescription=title;isSelected=active}
+            val iconPill=FrameLayout(this).apply {
+                if(active) background=ui.shape(Color.argb(if(ui.light) 24 else 38,Color.red(ui.mint),Color.green(ui.mint),Color.blue(ui.mint)),999)
+                addView(ui.icon(icon,21,if(active)ui.mint else ui.secondary),FrameLayout.LayoutParams(ui.dp(21),ui.dp(21),Gravity.CENTER))
+            }
+            tab.addView(iconPill,LinearLayout.LayoutParams(ui.dp(52),ui.dp(30)).apply {gravity=Gravity.CENTER_HORIZONTAL})
+            ui.space(tab,3)
+            tab.addView(ui.text(title,11f,if(active)ui.mint else ui.secondary,active).apply {gravity=Gravity.CENTER;maxLines=1;setAutoSizeTextTypeUniformWithConfiguration(10,15,1,android.util.TypedValue.COMPLEX_UNIT_SP)},LinearLayout.LayoutParams(-1,-2))
+            ui.interactive(tab,homeCanvas?.editing!=true) {if(studioTab!=key) {studioTab=key;render(false)}};ui.weighted(nav,tab)
+        }
+        container.addView(nav)
+        return container
+    }
+    private fun openStudioDiy() {studioTab="home";render(false);homeCanvas?.begin()}
+    private fun studioHeader(title: String) {val row=ui.row();ui.weighted(row,ui.text(title,25f,ui.white,true));row.addView(ui.iconButton(R.drawable.ic_refresh,"刷新车况",!busy) {refresh()});root.addView(row);ui.space(root,18)}
+    @Volatile private var sceneCancelled=false
+    private var sceneRunning=false
+    private fun sceneStepIcon(step: SceneStep): Int = when(step) {
+        SceneStep.AIR_ON,SceneStep.AIR_OFF,SceneStep.VENT_SEAT -> R.drawable.ic_fan
+        SceneStep.VENT,SceneStep.DEFROST -> R.drawable.ic_wind
+        SceneStep.LOCK -> R.drawable.ic_lock
+        SceneStep.UNLOCK -> R.drawable.ic_unlock
+        SceneStep.CLOSE -> R.drawable.ic_raise
+        SceneStep.OPEN -> R.drawable.ic_lower
+        SceneStep.FIND -> R.drawable.ic_find
+        SceneStep.TAIL_OPEN -> R.drawable.ic_car
+        else -> R.drawable.ic_power
+    }
+    private fun sceneCard(compact:Boolean=false) {
+        val scenes=VehicleScene.load(this)
+        if(compact) {
+            if(scenes.isEmpty()) return
+            val strip=ui.row().apply {setPadding(ui.dp(2),ui.dp(2),ui.dp(2),ui.dp(2))}
+            scenes.forEachIndexed {i,scene->
+                if(i>0) ui.gap(strip,8)
+                val iconRes=scene.steps.firstOrNull()?.let(::sceneStepIcon) ?: R.drawable.ic_power
+                val pill=ui.row().apply {
+                    gravity=Gravity.CENTER_VERTICAL
+                    background=ui.shape(ui.card,999,ui.border)
+                    setPadding(ui.dp(12),ui.dp(8),ui.dp(13),ui.dp(8))
+                    if(ui.light) elevation=ui.dp(2).toFloat()
+                    addView(ui.icon(iconRes,14,ui.mint))
+                    ui.gap(this,6)
+                    addView(ui.text(scene.name,12f,ui.white,true).apply {maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END})
+                    ui.interactive(this,canControl()) {showScene(scene)}
+                    isLongClickable=true
+                    setOnLongClickListener {
+                        android.app.AlertDialog.Builder(this@MainActivity)
+                            .setTitle(scene.name)
+                            .setItems(arrayOf("立即执行","编辑组合","删除组合")) { _, which ->
+                                when(which) {
+                                    0 -> showScene(scene)
+                                    1 -> editScene(scene)
+                                    2 -> confirm("删除组合？","确认删除「${scene.name}」吗？","删除") {
+                                        VehicleScene.save(this@MainActivity,VehicleScene.load(this@MainActivity).filter {it.id!=scene.id})
+                                        render(false)
+                                    }
+                                }
+                            }.show()
+                        true
+                    }
+                }
+                strip.addView(pill,LinearLayout.LayoutParams(-2,-2))
+            }
+            if(scenes.isNotEmpty()) ui.gap(strip,8)
+            val addBtn=FrameLayout(this).apply {
+                background=ui.shape(ui.card,999,ui.border)
+                if(ui.light) elevation=ui.dp(2).toFloat()
+                contentDescription="新建一键组合"
+                addView(ui.icon(R.drawable.ic_plus,14,ui.secondary),FrameLayout.LayoutParams(ui.dp(14),ui.dp(14),Gravity.CENTER))
+                ui.interactive(this,!busy) {editScene(null)}
+            }
+            strip.addView(addBtn,LinearLayout.LayoutParams(ui.dp(34),ui.dp(34)))
+            root.addView(android.widget.HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled=false;overScrollMode=View.OVER_SCROLL_NEVER
+                addView(strip)
+            })
+            ui.space(root,12)
+            return
+        }
+        val header=ui.row()
+        ui.weighted(header,ui.text("一键组合场景",13f,ui.secondary,true))
+        if(scenes.isEmpty()) {
+            val resetBtn=ui.text("恢复默认",12f,ui.secondary,true).apply {
+                setPadding(ui.dp(8),ui.dp(4),ui.dp(8),ui.dp(4))
+                ui.interactive(this,!busy) {VehicleScene.save(this@MainActivity,VehicleScene.defaults());render(false)}
+            }
+            header.addView(resetBtn);ui.gap(header,6)
+        }
+        val newBtn=ui.pill("＋ 新建",ui.mint).apply {contentDescription="新建一键组合"}
+        ui.interactive(newBtn,!busy) {editScene(null)}
+        header.addView(newBtn)
+        root.addView(header);ui.space(root,8)
+        val list=ui.panel(0,ui.card,20)
+        if(scenes.isEmpty()) {
+            list.addView(ui.text("暂无一键组合，点击右上角「＋ 新建」或「恢复默认」。",13f,ui.secondary).apply {
+                gravity=Gravity.CENTER;setPadding(ui.dp(16),ui.dp(20),ui.dp(16),ui.dp(20))
+            })
+        } else {
+            scenes.forEachIndexed {i,scene->
+                if(i>0) ui.line(list,58)
+                val iconRes=scene.steps.firstOrNull()?.let(::sceneStepIcon) ?: R.drawable.ic_power
+                val itemRow=ui.row().apply {setPadding(ui.dp(14),ui.dp(12),ui.dp(12),ui.dp(12))}
+                val iconBox=FrameLayout(this).apply {
+                    background=ui.shape(Color.argb(36,Color.red(ui.mint),Color.green(ui.mint),Color.blue(ui.mint)),10)
+                    addView(ui.icon(iconRes,16,ui.mint),FrameLayout.LayoutParams(ui.dp(16),ui.dp(16),Gravity.CENTER))
+                }
+                val mainTap=ui.row().apply {
+                    addView(iconBox,LinearLayout.LayoutParams(ui.dp(34),ui.dp(34)));ui.gap(this,12)
+                    val info=ui.column()
+                    ui.label(info,scene.name,15f,ui.white,true)
+                    ui.space(info,3)
+                    ui.label(info,scene.summary(),11f,ui.secondary).apply {maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END}
+                    ui.weighted(this,info)
+                    ui.interactive(this,canControl()) {showScene(scene)}
+                }
+                ui.weighted(itemRow,mainTap);ui.gap(itemRow,8)
+                val editTag=ui.text("改",11f,ui.secondary,true).apply {
+                    gravity=Gravity.CENTER;background=ui.shape(ui.tileSurface,999)
+                    ui.interactive(this,!busy) {editScene(scene)}
+                }
+                itemRow.addView(editTag,LinearLayout.LayoutParams(ui.dp(28),ui.dp(28)));ui.gap(itemRow,6)
+                val delTag=ui.text("删",11f,ui.red,true).apply {
+                    gravity=Gravity.CENTER;background=ui.shape(Color.argb(32,Color.red(ui.red),Color.green(ui.red),Color.blue(ui.red)),999)
+                    ui.interactive(this,!busy) {
+                        confirm("删除组合？","确认删除「${scene.name}」吗？","删除") {
+                            VehicleScene.save(this@MainActivity,VehicleScene.load(this@MainActivity).filter {it.id!=scene.id})
+                            render(false)
+                        }
+                    }
+                }
+                itemRow.addView(delTag,LinearLayout.LayoutParams(ui.dp(28),ui.dp(28)))
+                list.addView(itemRow)
+            }
+        }
+        root.addView(list);ui.space(root,16)
+    }
+    private fun editSceneList() {
+        val items=VehicleScene.load(this)
+        overlay=showSheet("组合场景") {body,dialog->
+            val list=ui.column().apply {background=ui.shape(ui.tileSurface,14,ui.border);clipToOutline=true}
+            items.forEachIndexed {i,scene->
+                if(i>0) ui.line(list,52)
+                val row=ui.row().apply {setPadding(ui.dp(12),ui.dp(10),ui.dp(10),ui.dp(10))}
+                val icon=scene.steps.firstOrNull()?.let(::sceneStepIcon) ?: R.drawable.ic_power
+                val tap=ui.row().apply {
+                    addView(ui.icon(icon,18,ui.mint));ui.gap(this,10)
+                    val info=ui.column()
+                    ui.label(info,scene.name,14f,ui.white,true);ui.space(info,2)
+                    ui.label(info,scene.summary(),11f,ui.secondary).apply {maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END}
+                    ui.weighted(this,info)
+                    ui.interactive(this) {dialog.dismiss();editScene(scene)}
+                }
+                ui.weighted(row,tap);ui.gap(row,8)
+                val delBtn=ui.text("删",11f,ui.red,true).apply {
+                    gravity=Gravity.CENTER;background=ui.shape(Color.argb(32,Color.red(ui.red),Color.green(ui.red),Color.blue(ui.red)),999)
+                    ui.interactive(this) {
+                        VehicleScene.save(this@MainActivity,VehicleScene.load(this@MainActivity).filter {it.id!=scene.id})
+                        dialog.dismiss();render(false)
+                    }
+                }
+                row.addView(delBtn,LinearLayout.LayoutParams(ui.dp(28),ui.dp(28)))
+                list.addView(row)
+            }
+            body.addView(list);ui.space(body,16)
+            body.addView(ui.action("＋ 新建场景",true) {dialog.dismiss();editScene(null)})
+        }
+    }
+    private fun editScene(existing:VehicleScene?) {
+        val steps=(existing?.steps ?: emptyList()).toMutableList()
+        overlay=showSheet(if(existing==null) "新建组合" else "编辑组合") {body,dialog->
+            ui.label(body,"组合名称",13f,ui.secondary,true);ui.space(body,6)
+            val name=EditText(this).apply {
+                hint="例如：冬季暖车";setText(existing?.name.orEmpty());setSingleLine()
+                textSize=15f;setTextColor(ui.white);setHintTextColor(ui.secondary)
+                background=ui.shape(ui.tileSurface,12,ui.border)
+                setPadding(ui.dp(14),ui.dp(12),ui.dp(14),ui.dp(12))
+                filters=arrayOf(android.text.InputFilter.LengthFilter(20))
+            }
+            body.addView(name,LinearLayout.LayoutParams(-1,ui.dp(48)));ui.space(body,14)
+            ui.label(body,"空调目标温度",13f,ui.secondary,true);ui.space(body,6)
+            val temp=ui.spinner((16..30).map {"空调 $it ℃"}).apply {setSelection(((existing?.temperature ?: 24)-16).coerceIn(0,14))}
+            body.addView(temp,LinearLayout.LayoutParams(-1,ui.dp(48)));ui.space(body,16)
+            ui.label(body,"执行步骤（按顺序依次执行）",13f,ui.secondary,true);ui.space(body,6)
+            val list=ui.column().apply {background=ui.shape(ui.tileSurface,14,ui.border);clipToOutline=true}
+            fun draw() {
+                list.removeAllViews()
+                if(steps.isEmpty()) {
+                    list.addView(ui.text("暂未添加操作，请点击下方按钮添加",13f,ui.secondary).apply {gravity=Gravity.CENTER;setPadding(ui.dp(16),ui.dp(18),ui.dp(16),ui.dp(18))})
+                } else {
+                    steps.forEachIndexed {i,a->
+                        if(i>0) ui.line(list,14)
+                        val row=ui.row().apply {setPadding(ui.dp(12),ui.dp(10),ui.dp(10),ui.dp(10))}
+                        val num=ui.text("${i+1}",11f,ui.mint,true).apply {
+                            gravity=Gravity.CENTER
+                            background=ui.shape(Color.argb(36,Color.red(ui.mint),Color.green(ui.mint),Color.blue(ui.mint)),999)
+                        }
+                        row.addView(num,LinearLayout.LayoutParams(ui.dp(22),ui.dp(22)));ui.gap(row,10)
+                        row.addView(ui.icon(sceneStepIcon(a),16,ui.mint));ui.gap(row,8)
+                        ui.weighted(row,ui.text(a.title,14f,ui.white,true))
+                        if(i>0) {
+                            val up=ui.text("↑",13f,ui.secondary,true).apply {
+                                gravity=Gravity.CENTER;background=ui.shape(ui.card,999)
+                                ui.interactive(this) {steps[i]=steps[i-1];steps[i-1]=a;draw()}
+                            }
+                            row.addView(up,LinearLayout.LayoutParams(ui.dp(26),ui.dp(26)));ui.gap(row,6)
+                        }
+                        val rm=ui.text("×",14f,ui.red,true).apply {
+                            gravity=Gravity.CENTER;background=ui.shape(Color.argb(32,Color.red(ui.red),Color.green(ui.red),Color.blue(ui.red)),999)
+                            ui.interactive(this) {steps.removeAt(i);draw()}
+                        }
+                        row.addView(rm,LinearLayout.LayoutParams(ui.dp(26),ui.dp(26)))
+                        list.addView(row)
+                    }
+                }
+            }
+            draw()
+            body.addView(list);ui.space(body,12)
+            body.addView(ui.action("＋ 添加操作") {
+                if(steps.size>=12) {Toast.makeText(this,"最多添加 12 个操作",Toast.LENGTH_SHORT).show();return@action}
+                ui.sheet(this,"选择操作") {pickerBody,pickerDialog->
+                    val options=ui.column().apply {background=ui.shape(ui.tileSurface,14,ui.border);clipToOutline=true}
+                    SceneStep.values().forEachIndexed {idx,step->
+                        if(idx>0) ui.line(options,52)
+                        options.addView(ui.listRow(step.title,"",sceneStepIcon(step),true) {steps.add(step);draw();pickerDialog.dismiss()})
+                    }
+                    pickerBody.addView(options)
+                }
+            })
+            ui.space(body,16)
+            body.addView(ui.action("保存",true) {
+                if(name.text.isBlank() || steps.isEmpty()) {Toast.makeText(this,"填写名称并添加操作",Toast.LENGTH_SHORT).show();return@action}
+                val scene=VehicleScene(existing?.id ?: java.util.UUID.randomUUID().toString(),name.text.toString().trim(),steps.toList(),temp.selectedItemPosition+16)
+                VehicleScene.save(this,VehicleScene.load(this).filter {it.id!=scene.id}+scene)
+                dialog.dismiss();render()
+            })
+            if(existing!=null) {
+                ui.space(body,10)
+                val del=ui.text("删除该组合",15f,ui.red,true).apply {
+                    gravity=Gravity.CENTER;minHeight=ui.dp(48);setPadding(ui.dp(16),ui.dp(10),ui.dp(16),ui.dp(10))
+                    background=ui.shape(Color.argb(26,Color.red(ui.red),Color.green(ui.red),Color.blue(ui.red)),14,ui.red)
+                    layoutParams=LinearLayout.LayoutParams(-1,-2)
+                }
+                ui.interactive(del) {
+                    confirm("删除组合？","确认删除「${existing.name}」吗？","删除") {
+                        VehicleScene.save(this,VehicleScene.load(this).filter {it.id!=existing.id})
+                        dialog.dismiss();render()
+                    }
+                }
+                body.addView(del)
+            }
+        }
+    }
+    private fun showScene(scene:VehicleScene) {
+        val car=selected ?: return
+        val steps=scene.steps.filterNot {VehiclePresentation.electric(car) && it in listOf(SceneStep.START,SceneStep.STOP)}
+        if(steps.isEmpty() || steps.any {!it.allows(car)}) {Toast.makeText(this,"当前车辆不支持组合中的操作，请编辑后重试",Toast.LENGTH_LONG).show();return}
+        if(preview) {confirm("演示组合",scene.summary(),"演示执行") {notice="演示：${scene.summary()}，未发送指令";render()};return}
+        val vin=car.getString("vin");val boundService=service;val generation=interactionGeneration;val boundProvider=provider;val boundAccount=if(preview) "preview" else service.accountTag()
+        fun current()=foreground && generation==interactionGeneration && provider==boundProvider && selected?.optString("vin")==vin && service===boundService && (preview || service.accountTag()==boundAccount)
+        confirm("执行「${scene.name}」？",steps.joinToString(" → ") {it.title}+"\nVIN 尾号 ${vin.takeLast(4)}；失败、结果未知或离开页面时停止后续步骤。纯电车型跳过发动机操作。","按顺序执行") {
+            if(!canControl() || !current() || VehicleExecution.isBusy)return@confirm
+            if(preview) {notice="演示：${scene.summary()}，未发送指令";render();return@confirm}
+            sceneCancelled=false;sceneRunning=true
+            task("正在执行「${scene.name}」…",{
+                SceneSequence.run(steps,{current() && !sceneCancelled}) {i,action->
+                    check(boundService.pending==null) {"存在待确认指令，组合已停止"}
+                    runOnUiThread {if(current()) {operationTitle="${scene.name} · ${i+1}/${steps.size} · ${action.title}";render()}}
+                    action.basic?.let {boundService.submit(it,vin,scene.temperature,15)} ?: boundService.submitConfigured(action.configured(car.optString("platform")),vin)
+                    val result=boundService.receipt(true)
+                    check(result.status=="success" && boundService.pending==null) {"${action.title}：${VehicleService.resultMessage(result)}；已停止后续步骤"}
+                    true
+                }
+                snapshot=readSnapshot(vin);notice="${scene.name} · 全部完成";noticeKind="success"
+            },{sceneRunning=false})
+        }
+    }
+    private fun studioHome() {
+        val header=ui.row().apply {gravity=Gravity.CENTER_VERTICAL}
+        val name=ui.column()
+        ui.label(name,selected?.let {carName(it)} ?: "选择爱车",24f,ui.white,true)
+        ui.space(name,5)
+        val statusRow=ui.row().apply {gravity=Gravity.CENTER_VERTICAL}
+        val plateRaw=selected?.let {
+            it.optString("licensenum").ifBlank { it.optString("licensePlate") }.ifBlank { snapshot.optString("licensePlate") }
+        }.orEmpty().trim()
+        val isElecHeader=selected?.let { VehiclePresentation.electric(it) } == true
+        if(plateRaw.isNotBlank()) {
+            statusRow.addView(ui.plateBadge(plateRaw, isElecHeader))
+            ui.gap(statusRow,7)
+        }
+        val lockNextHeader=WidgetToggle.next("LOCK",snapshot)
+        val isLockedHeader=lockNextHeader==Action.UNLOCK
+        val isUnlockedHeader=lockNextHeader==Action.LOCK
+        val dotColor=when { isLockedHeader -> ui.ready; isUnlockedHeader -> ui.orange; else -> ui.secondary }
+        val statusText=when { isLockedHeader -> "已锁车"; isUnlockedHeader -> "未锁车"; selected!=null -> "VIN ···· ${selected!!.optString("vin").takeLast(4)}"; else -> "添加你的第一辆车" }
+        statusRow.addView(View(this).apply {background=ui.shape(dotColor,99)},LinearLayout.LayoutParams(ui.dp(6),ui.dp(6)))
+        ui.gap(statusRow,5)
+        ui.label(statusRow,statusText,12f,if(isUnlockedHeader) ui.orange else ui.secondary,true)
+        name.addView(statusRow)
+        ui.interactive(name,!busy) {chooseCar()};ui.weighted(header,name)
+
+        if(!preview && provider=="chery" && selected!=null) homeKey.addTo(header,ui,!busy)
+        header.addView(ui.iconButton(R.drawable.ic_refresh,"刷新车况",!busy) {refresh()});root.addView(header);ui.space(root,14)
+        noticeView(root);pending()?.let {pendingCard(it)}
+        val car=selected ?: run {emptyGarage();return}
+        var topLayout=HomeTopLayoutStore.load(this)
+        if(HomeTopLayoutStore.isLegacyDefault(topLayout.slots) && VehiclePresentation.hasBattery(car,snapshot)) {
+            topLayout=topLayout.copy(slots=HomeTopLayoutStore.hybridSlots);HomeTopLayoutStore.save(this,topLayout)
+        }
+        fun addTelemetryBar() {
+            val telemetry=ui.panel(14,radius=20)
+            val slots=topLayout.slots
+            val perRow=when { slots.size<=4 -> slots.size; slots.size<=6 -> 3; else -> 4 }
+            val valueSize=if(perRow<=3) 17f else 15f
+            slots.chunked(perRow).forEachIndexed { rowIdx, rowSlots ->
+                if(rowIdx>0) { ui.space(telemetry,10); ui.line(telemetry); ui.space(telemetry,10) }
+                val row=ui.row().apply {gravity=Gravity.CENTER_VERTICAL}
+                rowSlots.forEachIndexed { idx, slot ->
+                    if(idx>0) row.addView(View(this).apply {setBackgroundColor(ui.border)},LinearLayout.LayoutParams(ui.dp(1),ui.dp(28)))
+                    val resolved=HomeTopLayoutStore.resolve(slot,car,snapshot,ui)
+                    val col=ui.column().apply {gravity=Gravity.CENTER_HORIZONTAL;setPadding(ui.dp(4),0,ui.dp(4),0)}
+                    if(resolved.statusDotColor!=null) {
+                        val top=ui.row().apply {gravity=Gravity.CENTER}
+                        top.addView(View(this).apply {background=ui.shape(resolved.statusDotColor,99)},LinearLayout.LayoutParams(ui.dp(6),ui.dp(6)));ui.gap(top,4)
+                        ui.label(top,resolved.value,valueSize-0.5f,resolved.valueColor,true).apply {maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END;setAutoSizeTextTypeUniformWithConfiguration(10,15,1,android.util.TypedValue.COMPLEX_UNIT_SP)}
+                        col.addView(top)
+                    } else {
+                        col.addView(ui.text(resolved.value,valueSize,resolved.valueColor,true).apply {gravity=Gravity.CENTER;maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END;setAutoSizeTextTypeUniformWithConfiguration(10,16,1,android.util.TypedValue.COMPLEX_UNIT_SP)},LinearLayout.LayoutParams(-1,-2))
+                    }
+                    resolved.progressPercent?.let { pct ->
+                        ui.space(col,4)
+                        val barTrack=ui.row().apply {background=ui.shape(ui.border,99);clipToOutline=true}
+                        val fillWeight=pct.toFloat().coerceAtLeast(if(pct>0.0) 6f else 0f)
+                        if(fillWeight>0f) barTrack.addView(View(this).apply {background=ui.shape(if(pct>20.0) ui.ready else ui.orange,99)},LinearLayout.LayoutParams(0,ui.dp(3),fillWeight))
+                        if(fillWeight<100f) barTrack.addView(View(this),LinearLayout.LayoutParams(0,ui.dp(3),(100f-fillWeight).coerceAtLeast(0.1f)))
+                        col.addView(barTrack,LinearLayout.LayoutParams(-1,ui.dp(3)).apply {leftMargin=ui.dp(10);rightMargin=ui.dp(10)})
+                    }
+                    ui.space(col,4)
+                    col.addView(ui.text(resolved.bottomLabel,10.5f,ui.secondary).apply {gravity=Gravity.CENTER;maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END},LinearLayout.LayoutParams(-1,-2))
+                    ui.weighted(row,col)
+                }
+                telemetry.addView(row)
+            }
+            telemetry.isLongClickable=true
+            telemetry.setOnLongClickListener { openHomeTopLayoutEditor(); true }
+            root.addView(telemetry);ui.space(root,12)
+        }
+        fun addCarStage() {
+            root.addView(StudioCarView(this,provider,car.getString("vin"),snapshot,car=car,onCustomize={openHomeTopLayoutEditor()}),LinearLayout.LayoutParams(-1,ui.dp((resources.configuration.screenHeightDp-590).coerceIn(170,235))))
+            ui.label(root,"更新于 "+snapshot.optString("time").ifBlank {"等待上报"},10.5f,ui.secondary).apply {gravity=Gravity.CENTER};ui.space(root,10)
+        }
+        if(topLayout.carFirst) { addCarStage(); addTelemetryBar() } else { addTelemetryBar(); addCarStage() }
+        sceneCard(true)
+
+        // Refined Original 3-Circle Hero + 2x3 Control Dock
+        val bleReady=!preview && BleHomeBridge.isSessionReady(car.optString("vin"))
+        fun bleBadgeView(): TextView = ui.text("蓝牙",8.5f,Color.WHITE,true).apply {
+            setPadding(ui.dp(5),ui.dp(1),ui.dp(5),ui.dp(1))
+            background=ui.shape(0xFF0A84FF.toInt(),999)
+            elevation=ui.dp(2).toFloat()
+        }
+        val dock=ui.panel(18,radius=26)
+        fun circleHero(title: String,icon: Int,enabled: Boolean,hold: Boolean=false,primary: Boolean=false,activeColor: Int?=null,usesBle: Boolean=false,work: ()->Unit): View {
+            val wrap=ui.column().apply {gravity=Gravity.CENTER;contentDescription=title+(if(usesBle)"，蓝牙离线直控" else "")+(if(hold)"，长按操作" else "")}
+            val sizeDp=if(primary) 72 else 54
+            val ringColor=activeColor ?: if(primary) Color.argb(if(ui.light) 55 else 75,Color.red(ui.mint),Color.green(ui.mint),Color.blue(ui.mint)) else ui.border
+            val discFill=if(activeColor!=null) Color.argb(if(ui.light) 22 else 34,Color.red(activeColor),Color.green(activeColor),Color.blue(activeColor)) else ui.tileSurface
+            val circle=FrameLayout(this).apply {
+                background=ui.shape(discFill,999,ringColor)
+                if(primary && ui.light) elevation=ui.dp(5).toFloat()
+            }
+            val iconTint=activeColor ?: ui.white
+            circle.addView(ui.icon(icon,if(primary) 26 else 20,iconTint),FrameLayout.LayoutParams(ui.dp(if(primary) 26 else 20),ui.dp(if(primary) 26 else 20),Gravity.CENTER))
+            val circleContainer: View = if(primary) {
+                FrameLayout(this).apply {
+                    background=ui.shape(Color.argb(if(activeColor!=null) 36 else 20,Color.red(activeColor ?: ui.mint),Color.green(activeColor ?: ui.mint),Color.blue(activeColor ?: ui.mint)),999)
+                    setPadding(ui.dp(8),ui.dp(8),ui.dp(8),ui.dp(8))
+                    addView(circle,FrameLayout.LayoutParams(ui.dp(sizeDp),ui.dp(sizeDp),Gravity.CENTER))
+                }
+            } else circle
+            val badgeHost=FrameLayout(this).apply {
+                clipChildren=false; clipToPadding=false
+                val boxSize=ui.dp(if(primary) sizeDp+16 else sizeDp)
+                addView(circleContainer,FrameLayout.LayoutParams(boxSize,boxSize,Gravity.CENTER))
+                if(usesBle) {
+                    addView(bleBadgeView(),FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.END))
+                }
+            }
+            wrap.addView(badgeHost,LinearLayout.LayoutParams(-2,-2))
+            ui.space(wrap,7)
+            ui.label(wrap,if(hold && !primary) "$title(长按)" else title,if(primary) 12.5f else 11.5f,if(activeColor!=null) activeColor else if(primary) ui.white else ui.secondary,primary).gravity=Gravity.CENTER
+            if(primary && hold) {ui.space(wrap,2);ui.label(wrap,"长按触发",9.5f,ui.secondary).gravity=Gravity.CENTER}
+            ui.interactive(circle,enabled) {if(hold)Toast.makeText(this,"请长按操作",Toast.LENGTH_SHORT).show() else work()}
+            if(hold)circle.setOnLongClickListener {if(circle.isEnabled) {circle.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);work()};true}
+            return wrap
+        }
+        fun gridTile(title: String,icon: Int,tint: Int,enabled: Boolean,active: Boolean=false,hold: Boolean=false,usesBle: Boolean=false,work: ()->Unit): View {
+            val fill=if(active) Color.argb(if(ui.light) 22 else 34,Color.red(tint),Color.green(tint),Color.blue(tint)) else ui.tileSurface
+            val stroke=if(active) Color.argb(130,Color.red(tint),Color.green(tint),Color.blue(tint)) else ui.border
+            val cell=ui.column().apply {
+                gravity=Gravity.CENTER;minimumHeight=ui.dp(74);setPadding(ui.dp(6),ui.dp(11),ui.dp(6),ui.dp(10))
+                background=ui.shape(fill,16,stroke)
+                contentDescription=title+(if(usesBle)"，蓝牙离线直控" else "")+(if(hold)"，长按操作" else "")
+            }
+            val iconCircle=FrameLayout(this).apply {
+                background=ui.shape(Color.argb(if(ui.light) 26 else 40,Color.red(tint),Color.green(tint),Color.blue(tint)),999)
+                addView(ui.icon(icon,17,tint),FrameLayout.LayoutParams(ui.dp(17),ui.dp(17),Gravity.CENTER))
+            }
+            cell.addView(iconCircle,LinearLayout.LayoutParams(ui.dp(34),ui.dp(34)));ui.space(cell,7)
+            ui.label(cell,if(hold) "$title(长按)" else title,11.5f,if(active) tint else ui.white,true).apply {gravity=Gravity.CENTER;maxLines=1}
+            ui.interactive(cell,enabled) {if(hold)Toast.makeText(this,"请长按操作",Toast.LENGTH_SHORT).show() else work()}
+            if(hold)cell.setOnLongClickListener {if(cell.isEnabled) {cell.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);work()};true}
+            if(!usesBle) return cell
+            return FrameLayout(this).apply {
+                addView(cell,FrameLayout.LayoutParams(-1,-2))
+                addView(bleBadgeView(),FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.END).apply {
+                    topMargin=ui.dp(5); rightMargin=ui.dp(5)
+                })
+            }
+        }
+        val hero=ui.row().apply {gravity=Gravity.CENTER_VERTICAL}
+        ui.weighted(hero,circleHero("闪灯鸣笛",R.drawable.ic_find,canControl() && VehiclePresentation.allows(Action.FIND,car),usesBle=bleReady) {request(Action.FIND)})
+        val airOn=snapshot.optString("airState")=="0"
+        val climatePrimary=VehiclePresentation.prefersClimateHomeControl(car)
+        if(climatePrimary) {
+            val label=WidgetToggle.next("AIR",snapshot)?.title ?: "空调设置"
+            ui.weighted(hero,circleHero(label,R.drawable.ic_fan,canControl(),primary=true,
+                activeColor=if(airOn) ui.ready else null) {climate()},weight=1.2f)
+        } else {
+            val engineNext=WidgetToggle.next("ENGINE",snapshot)
+            val running=engineNext==Action.STOP
+            val label=when {
+                engineNext==null && !stsp() -> "发动机"
+                running -> "熄火"
+                else -> "启动车辆"
+            }
+            ui.weighted(hero,circleHero(label,R.drawable.ic_power,canControl() && (engineNext!=null || stsp() || bleReady),
+                preferences.getBoolean("holdEngine",true) && !preferences.getBoolean("confirm",true),true,
+                if(running) ui.ready else null,usesBle=bleReady) {if(stsp())engineOptions() else requestToggle("ENGINE")},weight=1.2f)
+        }
+        val lockNext=WidgetToggle.next("LOCK",snapshot);val unlocked=lockNext==Action.LOCK
+        ui.weighted(hero,circleHero(if(lockNext==null)"车锁" else if(unlocked)"上锁" else "解锁",if(unlocked)R.drawable.ic_lock else R.drawable.ic_unlock,canControl() && (lockNext!=null || bleReady),!unlocked && preferences.getBoolean("holdUnlock",true) && !preferences.getBoolean("confirm",true),false,if(unlocked) ui.orange else null,usesBle=bleReady) {requestToggle("LOCK")})
+        dock.addView(hero);ui.space(dock,18)
+        val buttons=mutableListOf<View>()
+        fun addTile(title: String,icon: Int,tint: Int,enabled: Boolean=canControl(),active: Boolean=false,hold: Boolean=false,usesBle: Boolean=false,open: ()->Unit) {
+            buttons.add(gridTile(title,icon,tint,enabled,active,hold,usesBle,open))
+        }
+        if(!climatePrimary) addTile(if(airOn)"空调 ${temperature}°" else "空调",R.drawable.ic_fan,
+            0xFF0EA5E9.toInt(),active=airOn) {climate()}
+        if(VehiclePresentation.allows(Action.VENT,car)) addTile("车窗通风",R.drawable.ic_wind,
+            0xFF14B8A6.toInt(),active=VehicleWindows.summary(snapshot)=="通风中",usesBle=bleReady) {request(Action.VENT)}
+        if(VehiclePresentation.allows(Action.CLOSE,car)) addTile("关车窗",R.drawable.ic_raise,0xFF3B82F6.toInt(),usesBle=bleReady) {request(Action.CLOSE)}
+        if(permissions.hasTailgate) addTile(permissions.tailgateTitle,R.drawable.ic_car,0xFFF59E0B.toInt(),
+            hold=provider!="zhiyun" && !preferences.getBoolean("confirm",true),usesBle=bleReady) {tailgate()}
+        if(permissions.sunroof) addTile("天窗控制",R.drawable.ic_car,0xFF6366F1.toInt()) {sunroof()}
+        if(provider!="zhiyun") addTile("车辆位置",R.drawable.ic_location,0xFF10B981.toInt(),!busy) {location()}
+        // Balance four actions as two rows of two instead of one oversized last tile.
+        buttons.chunked(if(buttons.size==4) 2 else 3).forEachIndexed {index,items->
+            if(index>0) ui.space(dock,10)
+            val line=ui.row()
+            items.forEachIndexed {i,item->if(i>0) ui.gap(line,10);ui.weighted(line,item)}
+            dock.addView(line)
+        }
+        root.addView(dock)
+        ui.space(root,12);ui.label(root,if(bleReady) "蓝牙数字钥匙已连接 · 带「蓝牙」角标的按钮将离线直控。" else "车况为云端快照，控制结果以回执及实车为准。",11f,if(bleReady) 0xFF0A84FF.toInt() else ui.secondary).apply {gravity=Gravity.CENTER}
+    }
+    private fun studioVehicle() {
+        studioHeader("车辆");noticeView(root);pending()?.let {pendingCard(it)};val car=selected ?: run {emptyGarage();return}
+        val summary=ui.panel(16);ui.label(summary,carName(car),21f,ui.white,true);ui.space(summary,7);ui.label(summary,"VIN ···· ${car.optString("vin").takeLast(4)} · ${VehicleProviders.title(provider)}",12f,ui.secondary);ui.interactive(summary,!busy) {chooseCar()};root.addView(summary);ui.space(root,22)
+        if(provider=="jetour") {root.addView(ui.listRow("捷途控车密码","STSP 遥控必填 · 六位数字 · 按账号与车辆加密保存在本机",R.drawable.ic_lock) {
+            val input=android.widget.EditText(this).apply {hint="六位控车密码";inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD;filters=arrayOf(android.text.InputFilter.LengthFilter(6))}
+            android.app.AlertDialog.Builder(this).setTitle("捷途控车密码").setView(input).setNegativeButton("取消",null).setPositiveButton("保存") {_,_->
+                val value=input.text.toString()
+                if(!Regex("[0-9]{6}").matches(value)) android.widget.Toast.makeText(this,"请输入六位数字",android.widget.Toast.LENGTH_SHORT).show()
+                else {val vin=car.getString("vin");VehicleExecution.executor.execute {val sync=runCatching {JetourVehicleService.shared(this).setControlCode(vin,value)}.getOrNull();runOnUiThread {android.widget.Toast.makeText(this,when {sync==null->"保存失败，请确认登录与车辆";sync==true->"控车密码已保存，并已同步到自建服务";else->"控车密码已保存（未配置自建服务或同步失败，云控兜底/充电停充需同步）"},android.widget.Toast.LENGTH_LONG).show()}}}
+            }.show()
+        });ui.space(root,12)}
+        sceneCard()
+        ui.label(root,"舒适与车身",14f,ui.secondary,true);ui.space(root,12)
+        val comfort=ui.row()
+        listOf("座椅加热" to R.drawable.ic_power,"座椅通风" to R.drawable.ic_fan).forEachIndexed {i,(title,icon)->if(i>0)ui.gap(comfort,12);val cell=ui.panel(16);cell.addView(ui.icon(icon,28));ui.space(cell,14);ui.label(cell,title,16f,ui.white,true);ui.space(cell,6);ui.label(cell,"按座位设置",11f,ui.secondary);ui.interactive(cell,canControl() && car.optString("platform") in setOf("0","1","2")) {overlay=SeatComfortView.show(this,carName(car),canControl(),::executeConfigured,selected!!.optString("platform"))};ui.weighted(comfort,cell)};root.addView(comfort);ui.space(root,12)
+        val extra=ui.row()
+        val defrost=ui.panel(16);defrost.addView(ui.icon(R.drawable.ic_wind,28));ui.space(defrost,14);ui.label(defrost,"前挡除霜",16f,ui.white,true);ui.space(defrost,6);ui.label(defrost,"加热 · 10 分钟",11f,ui.secondary);ui.interactive(defrost,canControl() && car.optString("platform")=="0") {executeConfigured(ConfiguredControl(title="前挡除霜",action="front_windshield",parameters=JSONObject().put("frontWindshieldHeat","1").put("times",10)))};ui.weighted(extra,defrost);ui.gap(extra,12)
+        val windows=ui.panel(16);windows.addView(ui.icon(R.drawable.ic_lower,28));ui.space(windows,14);ui.label(windows,"一键降窗",16f,ui.white,true);ui.space(windows,6);ui.label(windows,"透气散热",11f,ui.secondary);ui.interactive(windows,canControl() && VehiclePresentation.allows(Action.OPEN,car)) {request(Action.OPEN)};ui.weighted(extra,windows);root.addView(extra);ui.space(root,18)
+        ui.label(root,"扩展与工具",14f,ui.secondary,true);ui.space(root,10)
+        val tools=ui.panel(0)
+        fun entry(title: String,detail: String,icon: Int=R.drawable.ic_info,open: ()->Unit) {tools.addView(ui.listRow(title,detail,icon,!busy,open));ui.line(tools,52)}
+        entry("蓝牙数字钥匙","BLE 解锁/上锁 · 走近自动解锁 · 可选云控兜底",R.drawable.ic_lock) {startActivity(Intent(this,KeyActivity::class.java).putExtra("vin",car.getString("vin")))}
+        entry("充电停充","按目标 SOC 自动停充（需配置自建云控后端）",R.drawable.ic_power) {startActivity(Intent(this,ChargeActivity::class.java))}
+        entry("胎压位置","拖动四轮标签对齐车图",R.drawable.ic_car) {overlay=showSheet("胎压位置") {body,_->body.addView(StudioCarView(this,provider,car.getString("vin"),snapshot,true),LinearLayout.LayoutParams(-1,ui.dp(330)));ui.label(body,"拖动标签后自动保存；仅影响本机显示位置。",12f,ui.secondary)}}
+        if(stsp())entry("STSP 模式与能源","快速冷暖、充电上限与更多已命名功能") {stspFeatures()}
+        entry("车辆健康","胎压 · 电量续航 · 电池健康 · 12V · 温度") {overlay=showSheet("车辆健康") {body,_->
+            val protocol=mapOf("0" to "ntsp","1" to "dtsp","2" to "stsp","qq" to "qq","zhiyun" to "zhiyun0300")[car.optString("platform")] ?: "ntsp"
+            val health=io.github.cheryvehiclesdk.VehicleHealth.normalize(snapshot,protocol)
+            ui.label(body,"四轮胎压与胎温",13f,ui.secondary,true);ui.space(body,8)
+            TyreReading.from(snapshot,protocol).chunked(2).forEachIndexed {rowIdx,pair->
+                if(rowIdx>0) ui.space(body,10)
+                val gridRow=ui.row()
+                pair.forEachIndexed {colIdx,t->
+                    if(colIdx>0) ui.gap(gridRow,10)
+                    val warnColor=when(t.warning) {true->ui.orange;false->ui.ready;null->ui.secondary}
+                    val card=ui.panel(12,ui.tileSurface,14)
+                    val titleRow=ui.row()
+                    titleRow.addView(View(this).apply {background=ui.shape(warnColor,99)},LinearLayout.LayoutParams(ui.dp(6),ui.dp(6)));ui.gap(titleRow,6)
+                    ui.label(titleRow,t.title+"轮胎",13f,ui.secondary,true)
+                    card.addView(titleRow);ui.space(card,8)
+                    ui.label(card,t.pressureText("bar")+" bar",17f,if(t.warning==true)ui.orange else ui.white,true);ui.space(card,3)
+                    ui.label(card,t.temperatureText,12f,ui.secondary);ui.space(card,6)
+                    ui.label(card,when(t.warning) {true->"已上报告警，请检查";false->"未上报告警";null->"告警状态待确认"},11f,warnColor)
+                    ui.weighted(gridRow,card)
+                }
+                body.addView(gridRow)
+            }
+            val energyStats=listOf(
+                Triple("电量",VehiclePresentation.battery(snapshot),"%"),
+                Triple("纯电续航",VehiclePresentation.pureElectricRange(snapshot),"km"),
+                Triple("油量续航",VehiclePresentation.fuelRange(snapshot),"km"),
+                Triple("综合续航",VehiclePresentation.combinedRange(snapshot),"km"),
+                Triple("电池健康度",VehiclePresentation.batteryHealth(snapshot),"%"),
+                Triple("油量",VehiclePresentation.number(snapshot.opt("oilSurplus"),true),"%"),
+                Triple("平均油耗",VehiclePresentation.averageFuel(snapshot),"L/100km"),
+                Triple("平均车速",VehiclePresentation.avgSpeed(snapshot),"km/h"),
+                Triple("12V 电压",VehiclePresentation.voltage12v(snapshot),"V"),
+                Triple("车内温度",VehiclePresentation.insideTemp(snapshot),"℃"),
+                Triple("车外温度",VehiclePresentation.outsideTemp(snapshot),"℃"),
+                Triple("充电状态",VehiclePresentation.chargeStatus(snapshot),"")
+            ).filter {it.second!="—"}
+            if(energyStats.isNotEmpty()) {
+                ui.space(body,18);ui.line(body);ui.space(body,14)
+                ui.label(body,"电池、能耗与电气",13f,ui.secondary,true);ui.space(body,8)
+                energyStats.chunked(3).forEachIndexed {rowIdx,cells->
+                    if(rowIdx>0) ui.space(body,10)
+                    val gridRow=ui.row()
+                    cells.forEachIndexed {colIdx,(label,value,unit)->
+                        if(colIdx>0) ui.gap(gridRow,10)
+                        val card=ui.panel(12,ui.tileSurface,14)
+                        ui.label(card,label,11f,ui.secondary);ui.space(card,6)
+                        val low12v=label=="12V 电压" && VehiclePresentation.voltage12vLow(snapshot)
+                        val valueText=ui.label(card,if(unit.isEmpty()) value else "$value $unit",16f,if(low12v) ui.orange else ui.white,true)
+                        valueText.maxLines=1;valueText.setAutoSizeTextTypeUniformWithConfiguration(11,16,1,android.util.TypedValue.COMPLEX_UNIT_SP)
+                        if(low12v) {ui.space(card,3);ui.label(card,"电压偏低",10f,ui.orange)}
+                        ui.weighted(gridRow,card)
+                    }
+                    repeat(3-cells.size) {ui.gap(gridRow,10);ui.weighted(gridRow,View(this))}
+                    body.addView(gridRow)
+                }
+            }
+            ui.space(body,16)
+        }}
+        entry("全部车控与自定义","完整操作库与快捷卡片") {overlay=showSheet("全部车控与自定义") {body,_->homeControls(HomeBlock(kind="legacy_custom")).render(body,canControl())}}
+        entry("车辆数据","完整车况与权限") {vehicleData()}
+        if(provider=="qq")entry("预约充电","每天单条计划",R.drawable.ic_power) {startActivity(Intent(this,QQChargeActivity::class.java).putExtra("vin",car.getString("vin")).putExtra("preview",preview))}
+        root.addView(tools);ui.space(root,12);VehicleWindowStatusView.render(this,root,snapshot);tyres()
+    }
+    private fun dashboard() {
+        if(!preferences.getBoolean("homeDiyEnabled",false)) {homeCanvas=null;homeRestore=null;paintHomeBackground(ui.bg,ui.white);studioHome();return}
+        // Always reachable recovery and safety controls sit outside the editable canvas.
+        val recovery=ui.row().apply {tag="home-recovery"};ui.weighted(recovery,ui.text(if(preview) "演示车库" else "车库",12f,ui.secondary))
+        if(!preview && provider=="chery" && selected!=null) homeKey.addTo(recovery,ui,!busy)
+        recovery.addView(ui.iconButton(R.drawable.ic_refresh,"刷新车况",!busy) {refresh()});ui.gap(recovery,8);recovery.addView(ui.iconButton(R.drawable.ic_person,"设置与账号",!busy) {settings()});root.addView(recovery);ui.space(root,12)
+        noticeView(root);pending()?.let {pendingCard(it)}
+        if(selected==null) {emptyGarage();return}
+        VehicleDataAge.notice(snapshot.optString("time"),snapshot.optString("systemDatetime"))?.let {ui.label(root,it,13f,ui.orange).tag="home-warning";ui.space(root,12)}
+        if(stsp()) {ui.label(root,"STSP实验适配 · 车况可能是历史快照，以最终回执及实车为准。",12f,ui.orange).tag="home-warning";ui.space(root,12)}
+        if(homeCanvas?.scope!=homeScope()) homeCanvas=HomeCanvas(this,homeScope(),::homeCatalog,::homeBlock,{render()},{if(it.kind.startsWith("control:")) homeControls(it.copy(kind="legacy_custom")).editComponent(it.kind.removePrefix("control:")) else homeControls(it).edit()},::homeTagSources,::homeTagValue,::paintHomeBackground,::homeLayoutFile,::homePreviewSample)
+        homeRestore?.let {if(it.first==homeScope()) homeCanvas!!.restore(it.second);homeRestore=null}
+        homeCanvas!!.render(root)
+    }
+    private fun legacyDashboard() {
+        val toolbar=ui.row();ui.weighted(toolbar,ui.text("我的车库",13f,ui.secondary))
+        if(preview) {toolbar.addView(ui.pill("演示"));ui.gap(toolbar,10)}
+        toolbar.addView(ui.iconButton(R.drawable.ic_refresh,"刷新车况",!busy) {refresh()});ui.gap(toolbar,8)
+        toolbar.addView(ui.iconButton(R.drawable.ic_person,"设置与账号",!busy) {settings()});root.addView(toolbar);ui.space(root,20)
+        val heading=ui.row();ui.weighted(heading,ui.text(selected?.let {carName(it)} ?: "选择你的爱车",25f,ui.white,true))
+        selected?.let {heading.addView(ui.pill(it.optString("vin").takeLast(4)));ui.gap(heading,8)};heading.addView(ui.icon(R.drawable.ic_down,23))
+        ui.interactive(heading,!busy) {chooseCar()};root.addView(heading)
+        val power=selected?.let {VehiclePresentation.powertrain(it)};val powerLabel=mapOf("fuel" to "燃油","hybrid" to "混动","electric" to "纯电")[power]
+        if(powerLabel!=null) {ui.space(root,6);ui.label(root,powerLabel,12f,ui.secondary)}
+        ui.space(root,18)
+        noticeView(root)
+        pending()?.let {pendingCard(it)}
+        if(selected==null) {emptyGarage();return}
+        hero();tyres();VehicleDataAge.notice(snapshot.optString("time"),snapshot.optString("systemDatetime"))?.let {ui.space(root,12);ui.label(root,it,13f,ui.orange)};ui.space(root,18)
+        if(stsp()) {ui.label(root,"STSP实验适配 · 不设置空调/发动机运行时长。车况可能是历史快照，以最终回执及实车为准。",13f,ui.orange);ui.space(root,14)}
+        ControlArea(this,homeScope(),selected!!.optString("platform"),::executeConfigured,{render()},VehiclePresentation.electric(selected!!),snapshot,checkingGroup.ifEmpty {activeAction?.let(WidgetToggle::group).orEmpty()},permissions).render(root,canControl())
+        ui.space(root,18)
+        val locked=snapshot.optString("doorLock");val engine=snapshot.optString("engineState");val air=snapshot.optString("airState")
+        val lockTile=tile(if(locked=="0") "已锁车" else if(locked=="1") "已解锁" else "车锁状态未知",StatefulControl.hint("LOCK",snapshot),if(locked=="1") R.drawable.ic_unlock else R.drawable.ic_lock,locked in listOf("0","1","2","zhiyun","qq"),activeAction in listOf(Action.LOCK,Action.UNLOCK),accent=if(locked=="1") ui.orange else ui.mint) {requestToggle("LOCK")}
+        val airTile=tile(if(air=="0") "空调已开" else if(air=="1") "空调已关" else "空调状态未知",(if(stsp()) "点按选择开启或关闭" else StatefulControl.hint("AIR",snapshot))+(if(provider=="qq") " · 25℃/5分钟" else if(stsp()) " · 手动选择开关" else " · 长按调温"),R.drawable.ic_fan,air=="0",activeAction in listOf(Action.AIR_ON,Action.AIR_OFF),"${temperature}°C") {if(stsp()) climate() else requestToggle("AIR")}
+        bindAirGesture(airTile)
+        val first=ui.row();ui.weighted(first,lockTile);ui.gap(first,12);ui.weighted(first,airTile);equalizeTiles(first);root.addView(first);ui.space(root,12)
+        val second=ui.row();if(provider!="qq" && !VehiclePresentation.electric(selected!!)) {ui.weighted(second,tile(if(engine=="1") "发动机运行中" else if(engine=="0") "发动机已停止" else "发动机状态未知",if(stsp()) "点按选择启动或熄火" else StatefulControl.hint("ENGINE",snapshot),R.drawable.ic_power,engine=="1",activeAction in listOf(Action.START,Action.STOP)) {if(stsp()) engineOptions() else requestToggle("ENGINE")})
+        ui.gap(second,12)};if(provider!="qq" && !stsp()) ui.weighted(second,tile("鸣笛闪灯","快速寻车",R.drawable.ic_find,false,activeAction==Action.FIND) {request(Action.FIND)});equalizeTiles(second);root.addView(second)
+        ui.space(root,20);val windowHeader=ui.row();ui.weighted(windowHeader,ui.text("车窗",14f,ui.secondary,true));windowHeader.addView(ui.text(windowState(),12f,ui.secondary));root.addView(windowHeader);ui.space(root,10);VehicleWindowStatusView.render(this,root,snapshot)
+        val windows=ui.row()
+        listOf(Triple("关窗",R.drawable.ic_raise,Action.CLOSE),Triple("通风",R.drawable.ic_wind,Action.VENT),Triple("开窗",R.drawable.ic_lower,Action.OPEN)).forEachIndexed {i,(label,icon,action) ->
+            if(i>0) ui.gap(windows,10)
+            val on=VehicleWindows.summary(snapshot)==when(action) {Action.CLOSE->"已关闭";Action.VENT->"通风中";else->"已打开"}
+            val pill=ui.row().apply {gravity=Gravity.CENTER;minimumHeight=ui.dp(48);background=ui.shape(if(on) ui.accentSurface else ui.card,15,if(on) ui.mint else Color.TRANSPARENT);addView(ui.icon(icon,19));ui.gap(this,7);addView(ui.text(label,14f,ui.white,true))}
+            ui.interactive(pill,canControl()) {request(action)};ui.weighted(windows,pill)
+        };root.addView(windows);ui.space(root,22);ui.label(root,"更多",14f,ui.secondary,true);ui.space(root,10)
+        val more=ui.panel(0)
+        more.addView(ui.listRow("空调控制",if(air=="0") "空调运行中 · 温度与时长" else "远程开启与温度调节",R.drawable.ic_fan,canControl()) {climate()});ui.line(more,52)
+        if(permissions.hasTailgate) {more.addView(ui.listRow(permissions.tailgateTitle,"查看本车可用操作",R.drawable.ic_car,canControl()) {tailgate()});ui.line(more,52)}
+        if(provider=="qq") {ui.line(more,52);more.addView(ui.listRow("预约充电","每天单条计划 · 查询与替换",R.drawable.ic_power,!busy) {startActivity(Intent(this,QQChargeActivity::class.java).putExtra("vin",selected!!.getString("vin")).putExtra("preview",preview))})}
+        if(selected!!.optString("platform")=="0") more.addView(ui.listRow("座椅舒适","加热与通风 · 按座位设置",R.drawable.ic_car,canControl()) {overlay=SeatComfortView.show(this,carName(selected!!),canControl(),::executeConfigured,selected!!.optString("platform"))})
+        more.addView(ui.listRow("车辆数据","完整车况、车辆权限及更多数据",R.drawable.ic_info,!busy) {vehicleData()})
+        ui.space(root,18);ui.label(root,"车况为云端快照，以车辆实际状态为准。",11f,ui.secondary)
+    }
+    private fun homePreviewSample(): Map<String,String> = homeTagSources().keys.filter {key->
+        HomeLayoutDocument.previewFieldAllowed(key) && (!key.startsWith("raw:") || snapshot.opt(key.removePrefix("raw:")).let {it !is JSONObject && it !is org.json.JSONArray && !it.toString().trim().startsWith("{") && !it.toString().trim().startsWith("[")})
+    }.associateWith {homeTagValue(it).take(160)}
+    private fun homeLayoutFile(mode: String,raw: String?) {
+        if(homeCanvas?.editing!=true)return
+        homeFileScope=homeScope()
+        try {
+            if(mode=="export") {
+                val file=java.io.File(cacheDir,"home-layout-export-"+java.util.UUID.randomUUID()+".json");file.writeText(requireNotNull(raw));homeFileExport=file.name
+                startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {type="application/json";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,"chery-home-layout.json")},11091)
+            } else startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {type="*/*";addCategory(Intent.CATEGORY_OPENABLE)},11092)
+        } catch(_: Exception) {homeFileExport?.let {java.io.File(cacheDir,it).delete()};homeFileScope=null;homeFileExport=null;Toast.makeText(this,"无法打开文件选择器",Toast.LENGTH_LONG).show()}
+    }
+    @Deprecated("Platform document picker callback") override fun onActivityResult(request: Int,result: Int,data: Intent?) {
+        super.onActivityResult(request,result,data);if(request !in setOf(11091,11092))return
+        val target=homeFileScope;val file=homeFileExport?.takeIf {it.matches(Regex("home-layout-export-[a-f0-9-]+\\.json"))}?.let {java.io.File(cacheDir,it)};homeFileScope=null;homeFileExport=null
+        val uri=data?.data
+        if(result!=RESULT_OK || uri==null || uri.scheme!="content") {file?.delete();return}
+        val io=Executors.newSingleThreadExecutor()
+        io.execute {
+            val outcome=runCatching {
+                if(request==11091) {val bytes=requireNotNull(file).readBytes();require(bytes.size<=HomeLayoutDocument.LIMIT);contentResolver.openOutputStream(uri,"wt")?.use {it.write(bytes)} ?: error("无法写入所选文件");null}
+                else {val bytes=contentResolver.openInputStream(uri)?.use {input->val output=java.io.ByteArrayOutputStream();val chunk=ByteArray(8192);val deadline=System.nanoTime()+20_000_000_000L;while(true) {check(System.nanoTime()<deadline) {"读取布局超时"};val n=input.read(chunk);if(n<0)break;require(output.size()+n<=HomeLayoutDocument.LIMIT) {"布局文件超过600KB"};output.write(chunk,0,n)};output.toByteArray()} ?: error("无法读取所选文件");HomeLayoutDocument.decode(bytes);bytes}
+            }
+            file?.delete();runOnUiThread {if(!isDestroyed && !isFinishing)outcome.fold({bytes->if(bytes==null)Toast.makeText(this,"已导出布局和本地预览车况",Toast.LENGTH_LONG).show() else if(homeCanvas?.scope==target && homeScope()==target)homeCanvas?.importDocument(bytes) else Toast.makeText(this,"车辆或账号已变化，请重新导入",Toast.LENGTH_LONG).show()},{Toast.makeText(this,it.message ?: "布局文件处理失败",Toast.LENGTH_LONG).show()})};io.shutdown()
+        }
+    }
+    private fun homeTagSources()=linkedMapOf("model" to "车型名称","alias" to "车辆别名","vin" to "VIN尾号","fuel" to "油量","range" to "综合续航","fuelRange" to "油量续航","combinedRange" to "综合续航","odometer" to "总里程","battery" to "动力电池电量","electricRange" to "纯电续航","average" to "平均油耗","lock" to "车锁状态","air" to "空调状态","engine" to "发动机状态","time" to "车况上报时间").apply {snapshot.keys().asSequence().filter {it.matches(Regex("[A-Za-z][A-Za-z0-9_]{0,70}"))}.sorted().forEach {put("raw:"+it,"原始车况 · "+it)}}
+    private fun homeTagValue(key: String): String {
+        val car=selected ?: return "未选择车辆"
+        fun unit(v: String,u: String)=if(v=="—") "未上报" else "$v $u"
+        return when(key) {
+            "model"->car.optString("vehicleName").ifBlank {"未上报"};"alias"->carName(car);"vin"->car.optString("vin").takeLast(4)
+            "fuel"->unit(VehiclePresentation.number(snapshot.opt("oilSurplus"),true),"%");"range"->unit(if(VehiclePresentation.electric(car)) VehiclePresentation.range(snapshot) else VehiclePresentation.combinedRange(snapshot),"km");"fuelRange"->unit(VehiclePresentation.fuelRange(snapshot),"km");"combinedRange"->unit(VehiclePresentation.combinedRange(snapshot),"km")
+            "odometer"->unit(number("odometer"),"km");"battery"->unit(VehiclePresentation.battery(snapshot),"%");"electricRange"->unit(VehiclePresentation.pureElectricRange(snapshot),"km");"average"->unit(VehiclePresentation.averageFuel(snapshot),"L/100km")
+            "lock"->StatefulControl.state("LOCK",snapshot);"air"->StatefulControl.state("AIR",snapshot);"engine"->StatefulControl.state("ENGINE",snapshot);"time"->snapshot.optString("time").ifBlank {"未上报"}
+            else->if(key.startsWith("raw:")) snapshot.opt(key.removePrefix("raw:"))?.takeIf {it!=JSONObject.NULL}?.toString()?.take(160) ?: "未上报" else "未上报"
+        }
+    }
+    private fun homeCatalog(): Map<String,String> = linkedMapOf(
+        "identity" to "车辆名称与切换","overview" to "综合车况卡","sticker" to "车辆贴纸","range" to "综合续航","fuel" to "油量","battery" to "动力电池电量","electric_range" to "纯电续航","odometer" to "总里程","average" to "平均油耗","closures" to "门窗与尾箱状态","tyres" to "胎压与胎温","window_status" to "各车窗状态",
+        "lock" to "车锁智能开关","air" to "空调智能开关","engine" to "发动机控制","find" to "鸣笛闪灯","window_close" to "关闭车窗","window_vent" to "车窗通风","window_open" to "打开车窗","climate" to "空调设置入口","tailgate" to "尾门设置入口","location" to "车辆位置入口","trip" to "行程记录入口","seat" to "座椅舒适入口","charge" to "QQ预约充电入口","data" to "车辆数据入口",
+        "legacy_custom" to "原有自定义功能区","custom" to "自定义车控（完整操作库）","refresh" to "刷新车况","settings" to "设置与账号","theme" to "主题与显示","sticker_settings" to "更换车辆贴纸","alias" to "车辆别名","provider" to "切换车辆服务","updates" to "版本与更新","guide" to "操作引导","widgets" to "桌面小组件","shortcuts" to "桌面快捷操作","diagnostics" to "诊断与日志","time" to "车况上报时间","powertrain" to "动力类型"
+    ).apply {homeControls(HomeBlock(kind="legacy_custom")).components().forEach {put("control:"+it.id,"独立车控 · "+it.title)};snapshot.keys().asSequence().filter {it.matches(Regex("[A-Za-z][A-Za-z0-9_]{0,70}"))}.sorted().forEach {put("data:"+it,"车况字段 · "+it)}}
+    private fun homeBlock(block: HomeBlock,host: LinearLayout) {
+        val car=selected ?: return;val platform=car.optString("platform");val enabled=canControl() && homeCanvas?.editing!=true
+        fun unavailable() {ui.label(host,homeCatalog()[block.kind] ?: block.kind,15f,ui.white,true);ui.space(host,6);ui.label(host,"当前车辆或服务暂不支持",12f,ui.secondary)}
+        fun entry(title: String,subtitle: String,icon: Int=R.drawable.ic_car,available: Boolean=true,control: Boolean=false,open: ()->Unit) {
+            if(!available) {unavailable();return}
+            host.addView(ui.listRow(title,subtitle,icon,if(control) enabled else !busy && homeCanvas?.editing!=true,open).apply {setPadding(0,ui.dp(4),0,ui.dp(4))})
+        }
+        fun capture(work: ()->Unit) {val old=root;root=host;try {work()} finally {root=old}}
+        fun metric(value: String,unit: String,label: String) {ui.label(host,label,12f,ui.secondary);ui.space(host,10);ui.label(host,value+(if(value!="—") " $unit" else ""),24f,ui.white,true)}
+        when(block.kind) {
+            "identity"->entry(carName(car),"VIN 尾号 ${car.optString("vin").takeLast(4)} · 点击切换车辆") {chooseCar()}
+            "overview"->capture {hero()}
+            "tyres"->{val readings=TyreReading.from(snapshot);if(!getSharedPreferences("appearance",MODE_PRIVATE).getBoolean("showTyres",true)) entry("胎压与胎温","显示已关闭，点按前往主题与显示",R.drawable.ic_info) {startActivity(Intent(this,ThemeSettingsActivity::class.java))} else if(readings.none {it.hasData}) {ui.label(host,"胎压与胎温",16f,ui.white,true);ui.space(host,8);ui.label(host,"车辆暂未上报有效数据",12f,ui.secondary)} else capture {tyres()}}
+            "sticker"->{host.addView(ImageView(this).apply {val image=VehicleStickers.load(this@MainActivity,provider,car.getString("vin"));if(image!=null)setImageBitmap(image) else setImageResource(R.drawable.car_side);scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription="车辆贴纸"},LinearLayout.LayoutParams(-1,ui.dp(120)))}
+            "range"->metric(if(VehiclePresentation.electric(car)) VehiclePresentation.range(snapshot) else VehiclePresentation.combinedRange(snapshot),"km","综合续航")
+            "fuel"->metric(VehiclePresentation.number(snapshot.opt("oilSurplus"),true),"%","油量")
+            "battery"->metric(VehiclePresentation.battery(snapshot),"%","动力电池")
+            "electric_range"->metric(VehiclePresentation.pureElectricRange(snapshot),"km","纯电续航")
+            "odometer"->metric(number("odometer"),"km","总里程")
+            "average"->metric(VehiclePresentation.averageFuel(snapshot),"L/100km","平均油耗")
+            "powertrain"->metric(when(VehiclePresentation.powertrain(car)) {"fuel"->"燃油";"hybrid"->"混动";"electric"->"纯电";else->"未上报"},"","动力类型")
+            "time"->metric(snapshot.optString("time").ifBlank {"—"},"","车况上报时间")
+            "closures"->entry(VehicleClosures.title(VehicleClosures.readings(snapshot,provider!="zhiyun")),"查看门窗与尾箱详情",R.drawable.ic_info) {closureDetails()}
+            "window_status"->{ui.label(host,"车窗状态",15f,ui.white,true);ui.space(host,10);VehicleWindowStatusView.render(this,host,snapshot);if(VehicleWindows.readings(snapshot).isEmpty()) ui.label(host,"车辆暂未上报车窗状态",12f,ui.secondary)}
+            "lock","air","engine","find"->{
+                val group=when(block.kind) {"lock"->"LOCK";"air"->"AIR";else->"ENGINE"}
+                if((block.kind=="engine" && (provider=="qq" || VehiclePresentation.electric(car))) || (block.kind=="find" && !VehiclePresentation.allows(Action.FIND,car))) {unavailable();return}
+                if(block.kind=="find") host.addView(tile("鸣笛闪灯","快速寻车",R.drawable.ic_find,false,activeAction==Action.FIND) {if(enabled)request(Action.FIND)})
+                else host.addView(tile((when(group) {"LOCK"->"车锁";"AIR"->"空调";else->"发动机"})+" · "+StatefulControl.state(group,snapshot),if(stsp() && group!="LOCK") "点按明确选择开关" else StatefulControl.hint(group,snapshot),when(group) {"LOCK"->R.drawable.ic_lock;"AIR"->R.drawable.ic_fan;else->R.drawable.ic_power},WidgetToggle.next(group,snapshot) in listOf(Action.UNLOCK,Action.AIR_OFF,Action.STOP),checkingGroup==group) {if(enabled) {if(stsp() && group=="AIR") climate() else if(stsp() && group=="ENGINE") engineOptions() else requestToggle(group)}}.also {if(group=="AIR") bindAirGesture(it)})
+            }
+            "window_close","window_vent","window_open"->{val action=when(block.kind) {"window_close"->Action.CLOSE;"window_vent"->Action.VENT;else->Action.OPEN};host.addView(ui.action(if(action==Action.CLOSE) "关窗" else if(action==Action.VENT) "通风" else "开窗",enabled=enabled && VehiclePresentation.allows(action,car)) {request(action)})}
+            "climate"->entry("空调设置","温度与运行参数",R.drawable.ic_fan,true,true) {climate()}
+            "tailgate"->entry(permissions.tailgateTitle,"查看本车可用操作",available=permissions.hasTailgate,control=true) {tailgate()}
+            "location"->entry("车辆位置","应用内查看地图",R.drawable.ic_location,platform in setOf("0","1","2","qq")) {location()}
+            "trip"->entry("行程记录","最近行程与轨迹",R.drawable.ic_location,platform in setOf("0","1")) {startActivity(Intent(this,TripActivity::class.java).putExtra("vin",car.getString("vin")).putExtra("provider",provider).putExtra("preview",preview))}
+            "seat"->entry("座椅舒适","加热与通风 · 按座位设置",available=platform in setOf("0","1","2"),control=true) {overlay=SeatComfortView.show(this,carName(car),enabled,::executeConfigured,selected!!.optString("platform"))}
+            "charge"->entry("预约充电","每天单条计划",R.drawable.ic_power,provider=="qq") {startActivity(Intent(this,QQChargeActivity::class.java).putExtra("vin",car.getString("vin")).putExtra("preview",preview))}
+            "data"->entry("车辆数据","车况、权限及其他数据",R.drawable.ic_info) {vehicleData()}
+            "custom","legacy_custom"->homeControls(block).render(host,enabled)
+            "refresh"->entry("刷新车况","读取最新云端快照",R.drawable.ic_refresh) {refresh()}
+            "settings"->entry("设置与账号","应用与账号偏好",R.drawable.ic_person) {settings()}
+            "provider"->entry("车辆服务",VehicleProviders.title(provider)) {chooseProvider()}
+            "alias"->entry("车辆别名",carName(car)) {renameVehicle()}
+            "sticker_settings"->entry("车辆贴纸","导入或恢复车辆图片") {startActivity(Intent(this,VehicleStickerActivity::class.java).putExtra("vin",car.getString("vin")).putExtra("provider",provider).putExtra("name",carName(car)))}
+            "updates"->entry("版本与更新","开源版请前往项目仓库获取新版本",R.drawable.ic_download) {openUpdates()}
+            "theme"->entry("主题与显示","主题色与胎压单位",R.drawable.ic_info) {startActivity(Intent(this,ThemeSettingsActivity::class.java))}
+            "guide"->entry("操作引导","车控与组件使用说明",R.drawable.ic_info) {startActivity(Intent(this,ControlGuideActivity::class.java).putExtra("stsp",stsp()))}
+            "widgets"->entry("桌面小组件","添加与编辑桌面组件") {startActivity(Intent(this,WidgetConfigureActivity::class.java))}
+            "shortcuts"->entry("桌面快捷操作","长按图标操作菜单") {startActivity(Intent(this,HomeQuickActionsSettingsActivity::class.java).putExtra("preview",preview))}
+            "diagnostics"->entry("诊断与日志","本机诊断设置",R.drawable.ic_info) {startActivity(Intent(this,DiagnosticActivity::class.java))}
+            else->if(block.kind.startsWith("control:")) homeControls(block.copy(kind="legacy_custom")).renderComponent(block.kind.removePrefix("control:"),host,enabled) else if(block.kind.startsWith("data:")) {val field=block.kind.removePrefix("data:");val raw=snapshot.opt(field);ui.label(host,field,12f,ui.secondary);ui.space(host,8);ui.label(host,raw?.takeIf {it!=JSONObject.NULL}?.toString()?.take(300) ?: "未上报",16f);ui.space(host,6);ui.label(host,"服务端原值",10f,ui.secondary)} else unavailable()
+        }
+    }
+    private fun executeConfigured(control: ConfiguredControl) {
+        if(!canControl() || VehicleExecution.isBusy) return
+        if(!permissions.allows(control)) {Toast.makeText(this,"当前车辆未开放该操作，请刷新车况",Toast.LENGTH_SHORT).show();return}
+        if(runCatching {VehiclePresentation.configured(control,selected!!)}.isFailure) {Toast.makeText(this,"当前车型不支持此操作",Toast.LENGTH_SHORT).show();return}
+        if(control.action==ConfiguredControl.QQ_CHARGE_PAGE) {startActivity(Intent(this,QQChargeActivity::class.java).putExtra("vin",selected!!.getString("vin")).putExtra("preview",preview));return}
+        StatefulControl.group(control.action)?.let {requestToggle(it);return}
+        ConfiguredControl.basics[control.action]?.let {request(it);return}
+        val vin=selected!!.getString("vin");val boundProvider=provider;val boundAccount=if(preview) "preview" else service.accountTag();val generation=interactionGeneration
+        fun current()=foreground && generation==interactionGeneration && selected?.optString("vin")==vin && provider==boundProvider && (preview || service.accountTag()==boundAccount)
+        confirm("确认${control.title}？","将向 VIN 尾号 ${vin.takeLast(4)} 发送此操作。设置：${ControlParameterOptions.summary(control)}"+(if(stsp()) "\nSTSP实验适配，不设置运行时长，不承诺自动关闭。" else ""),"确认发送") {
+            if(!canControl() || !current() || VehicleExecution.isBusy) return@confirm
+            if(preview) {notice="演示：${control.title}，未发送指令";render();return@confirm}
+            task("正在发送「${control.title}」…",{
+                check(current()) {"账号、车辆或页面已变化，请重新确认"}
+                service.submitConfigured(control,vin)
+                val result=service.receipt(true);notice=control.title+"："+VehicleService.resultMessage(result);noticeKind=when(result.status) {"success"->"success";"failed"->"error";else->"pending"}
+                try {snapshot=readSnapshot(vin)} catch(e: Exception) {if(e is SessionExpiredException) throw e;invalidateSnapshot(vin);notice+="；请刷新车况"}
+            })
+        }
+    }
+    private fun vehicleData() {
+        val car=selected ?: return
+        val platform=car.optString("platform");val keys=VehicleData.keys(car)
+        val vin=car.getString("vin");val selectedProvider=provider
+        val selectedService=if(preview) null else service
+        val account=selectedService?.accountTag();val generation=interactionGeneration
+        fun current()=foreground && generation==interactionGeneration && selected?.optString("vin")==vin && provider==selectedProvider && (preview || (loggedIn && service===selectedService && service.accountTag()==account))
+        android.app.AlertDialog.Builder(this).setTitle("车辆数据").setItems(keys.map {VehicleData.titles.getValue(it)}.toTypedArray()) {_,index->
+            val key=keys[index]
+            if(selectedProvider=="jetour" && key=="location") {
+                if(current()) location()
+                return@setItems
+            }
+            if(key in setOf("driveLast","driveDetail") && platform in setOf("0","1")) {startActivity(Intent(this,TripActivity::class.java).putExtra("vin",vin).putExtra("provider",provider).putExtra("preview",preview));return@setItems}
+            fun query(parameters: JSONObject) {
+                if(!current()) {Toast.makeText(this,"车辆或登录状态已变化，请重新打开查询",Toast.LENGTH_SHORT).show();return}
+                var text="";var trip: JSONObject?=null
+                task("正在查询${VehicleData.titles[key]}…",{
+                    val data=if(preview) previewVehicleData(key) else selectedService!!.readData(key,vin,parameters)
+                    if(key in listOf("driveLast","driveDetail") && data is JSONObject) trip=data
+                    val full=when(data) {is JSONObject->data.toString(2);is org.json.JSONArray->data.toString(2);null,JSONObject.NULL->"null";else->data.toString()}
+                    text=full.take(64000)+(if(full.length>64000) "\n…显示已截断" else "")
+                },{
+                    if(current()) overlay=showSheet(VehicleData.titles.getValue(key)) {body,_->
+                        ui.label(body,carName(car)+" · "+vin.takeLast(4),13f,ui.mint,true);ui.space(body,12)
+                        if(preview) {ui.label(body,"演示数据 · 不请求真实车辆",12f,ui.secondary);ui.space(body,10)}
+                        if(platform=="1" && key in VehicleData.dtspTrips) {ui.label(body,"只读查询，不修改记录开关。返回服务端原始字段，详情可能包含轨迹和起止时间。",12f,ui.secondary);ui.space(body,12)}
+                        trip?.let {RecentTripView.render(this,body,it)}
+                        body.addView(ui.text(text,12f,ui.secondary).apply {setTextIsSelectable(true)})
+                    }
+                })
+            }
+            if(platform=="1" && key in VehicleData.dtspTrips) {
+                android.app.AlertDialog.Builder(this).setTitle(VehicleData.titles.getValue(key)).setMessage("仅查询记录设置或最近行程，不会开启记录或修改设置。详情可能包含轨迹和起止时间。未知角色权限不等于拒绝，查询结果以服务器返回为准。")
+                    .setNegativeButton("取消",null).setPositiveButton("查询") {_,_->query(JSONObject())}.show()
+            } else if(platform!="0" || key in listOf("state","permissions")) query(JSONObject()) else {
+                val input=EditText(this).apply {hint="可留空；按需填写日期、分页等查询条件";setText("{}");maxLines=5}
+                val dialog=android.app.AlertDialog.Builder(this).setTitle(VehicleData.titles.getValue(key)).setView(input).setNegativeButton("取消",null).setPositiveButton("查询",null).create()
+                dialog.setOnShowListener {dialog.getButton(-1).setOnClickListener {try {val filters=JSONObject(input.text.toString());require(filters.toString().toByteArray().size<=65536 && !filters.has("vin") && !filters.has("seq"));dialog.dismiss();query(filters)} catch(_: Exception) {input.error="请填写有效查询条件，不能包含车辆或回执编号"}}};dialog.show()
+            }
+        }.show()
+    }
+    private fun previewVehicleData(key: String): Any = when(key) {
+        "driveState"->JSONObject().put("demo",true).put("switchState","0").put("positionSwitchState","0")
+        "driveLast"->JSONObject().put("demo",true).put("consumeTime","演示时长").put("distance","演示距离")
+        "driveDetail"->JSONObject().put("demo",true).put("startTime","演示起点时间").put("endTime","演示终点时间").put("points",org.json.JSONArray().put(JSONObject().put("lon",121.5).put("lat",31.2)))
+        else->snapshot
+    }
+    private fun hero() {
+        val panel=ui.panel(18);panel.background=android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR,intArrayOf(0xFF272E2D.toInt(),0xFF181E1F.toInt())).apply {cornerRadius=ui.dp(18).toFloat()}
+        val status=ui.row();status.addView(ui.pill(when(snapshot.optString("doorLock")) {"0"->"已锁车";"1"->"未锁车";else->"锁车未知"},when(snapshot.optString("doorLock")) {"1"->ui.orange;"0"->ui.mint;else->ui.secondary}));ui.gap(status,8);status.addView(ui.pill(if(provider=="qq") "QQ车况" else if(VehiclePresentation.electric(selected!!)) "纯电驱动" else when(snapshot.optString("engineState")) {"0"->"已熄火";"1"->"运行中";else->"发动机未知"},ui.secondary));panel.addView(status);ui.space(panel,12)
+        val closures=VehicleClosures.readings(snapshot,provider!="zhiyun")
+        val closure=ui.listRow(VehicleClosures.title(closures),"",R.drawable.ic_info) {closureDetails()}.apply {minimumHeight=ui.dp(48);setPadding(0,ui.dp(10),0,0)}
+        if(closures.any {it.state=="open"}) {
+            (closure.getChildAt(0) as? ImageView)?.imageTintList=ColorStateList.valueOf(ui.orange)
+            ((closure.getChildAt(2) as? LinearLayout)?.getChildAt(0) as? TextView)?.setTextColor(ui.orange)
+        }
+
+        val carRow=ui.row().apply {clipChildren=false;clipToPadding=false}
+        val illustration=FrameLayout(this).apply {clipChildren=false;clipToPadding=false}
+        illustration.addView(View(this).apply {background=getDrawable(R.drawable.vehicle_glow);importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO},FrameLayout.LayoutParams(ui.dp(172),ui.dp(172),Gravity.CENTER))
+        illustration.addView(ImageView(this).apply {val sticker=VehicleStickers.load(this@MainActivity,provider,selected!!.getString("vin"));if(sticker!=null) setImageBitmap(sticker) else setImageResource(R.drawable.car_side);scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription="车辆侧面示意图"},FrameLayout.LayoutParams(ui.dp(148),ui.dp(70),Gravity.CENTER))
+        carRow.addView(illustration,LinearLayout.LayoutParams(ui.dp(148),ui.dp(88)))
+        val details=ui.column().apply {gravity=Gravity.END};ui.label(details,when(selected!!.optString("platform")) {"0"->"NTSP 云端";"1"->"DTSP 云端";"2"->"STSP 实验适配";"zhiyun"->"智云互联";"qq"->"QQ · NTSP 车况";else->"暂不支持的平台"},12f,ui.mint,true).apply {gravity=Gravity.END}
+        ui.space(details,8);ui.label(details,snapshot.optString("time").ifEmpty {"等待刷新"},11f,ui.secondary).apply {gravity=Gravity.END;maxLines=2}
+        ui.weighted(carRow,details);panel.addView(carRow);ui.space(panel,12);ui.line(panel);ui.space(panel,16)
+        val electric=provider=="qq" || VehiclePresentation.electric(selected!!)
+        val average=VehiclePresentation.averageFuel(snapshot)
+        val batteryPct=VehiclePresentation.battery(snapshot)
+        val evRange=VehiclePresentation.pureElectricRange(snapshot)
+        val hybrid=!electric && (batteryPct!="—" || VehiclePresentation.hasBattery(selected!!,snapshot))
+        val metricValues=when {
+            electric -> listOf(Triple(batteryPct,"%","电量"),Triple(evRange,"km","纯电续航"),Triple(number("odometer"),"km","总里程"))
+            hybrid -> listOf(Triple(VehiclePresentation.combinedRange(snapshot),"km","综合续航"),Triple(VehiclePresentation.fuelRange(snapshot),"km","油量续航"),Triple(evRange,"km","纯电续航"),Triple(batteryPct,"%","电量"),Triple(VehiclePresentation.number(snapshot.opt("oilSurplus"),true),"%","油量"),Triple(number("odometer"),"km","总里程"))
+            else -> listOf(Triple(number("mileageSurplus"),"km","续航"),Triple(VehiclePresentation.number(snapshot.opt("oilSurplus"),true),"%","油量"),Triple(number("odometer"),"km","总里程")) + if(average!="—") listOf(Triple(average,"L/100km","平均油耗")) else emptyList()
+        }
+        val columns=if(metricValues.size>=4 && (resources.configuration.screenWidthDp<520 || resources.configuration.fontScale>1.15f)) 2 else minOf(metricValues.size,3)
+        metricValues.chunked(columns).forEachIndexed {rowIndex,values->
+            if(rowIndex>0) ui.space(panel,16)
+            val metrics=ui.row()
+            values.forEach { (value,unit,name) ->
+            val metric=ui.column().apply {gravity=Gravity.CENTER}
+            val combined=android.text.SpannableString("$value $unit").apply {
+                setSpan(android.text.style.RelativeSizeSpan(.5f),value.length+1,length,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                setSpan(android.text.style.ForegroundColorSpan(ui.secondary),value.length+1,length,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            metric.addView(ui.text("",23f,ui.white,true).apply {text=combined;gravity=Gravity.CENTER;maxLines=1;setAutoSizeTextTypeUniformWithConfiguration(14,23,1,android.util.TypedValue.COMPLEX_UNIT_SP)},LinearLayout.LayoutParams(-1,ui.dp(32)))
+            ui.space(metric,6);ui.label(metric,name,11f,ui.secondary).apply {gravity=Gravity.CENTER};ui.weighted(metrics,metric)
+            }
+            panel.addView(metrics)
+        }
+        ui.space(panel,14);ui.line(panel);panel.addView(closure)
+        batteryPct.toDoubleOrNull()?.takeIf {it.isFinite() && it in 0.0..100.0}?.let {percent->
+            ui.space(panel,12);panel.addView(ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply {max=100;progress=percent.toInt();progressTintList=ColorStateList.valueOf(if(percent<20) ui.orange else ui.mint);contentDescription="动力电池电量 $percent%"},LinearLayout.LayoutParams(-1,ui.dp(6)))
+        }
+        if(electric) {
+            val cltc=VehiclePresentation.number(snapshot.opt("electricitymileageCltc"));val wltc=VehiclePresentation.number(snapshot.opt("electricitymileageWltc"))
+            if(cltc!="—" || wltc!="—") {ui.space(panel,10);ui.label(panel,listOfNotNull(if(cltc!="—") "CLTC $cltc km" else null,if(wltc!="—") "WLTC $wltc km" else null).joinToString("  ·  "),12f,ui.secondary)}
+        }
+        if(provider!="qq" && !electric && batteryPct!="—") {
+            ui.space(panel,14);ui.label(panel,"动力电池 $batteryPct%  ·  纯电续航 $evRange km  ·  综合续航 ${VehiclePresentation.combinedRange(snapshot)} km",13f,ui.mint)
+        }
+        root.addView(panel)
+    }
+    private fun tyres() {
+        val prefs=getSharedPreferences("appearance",MODE_PRIVATE)
+        val readings=TyreReading.from(snapshot)
+        if(!prefs.getBoolean("showTyres",true) || readings.none {it.hasData}) return
+        ui.space(root,12);val panel=ui.panel(14);val unit=prefs.getString("pressureUnit","bar")?.takeIf {it in listOf("kPa","bar")} ?: "bar"
+        val columns=if(resources.configuration.screenWidthDp<360 || resources.configuration.fontScale>1.15f) 2 else 4
+        readings.chunked(columns).forEachIndexed {index,values->
+            if(index>0) ui.space(panel,16)
+            val row=ui.row()
+            values.forEach {t->val cell=ui.column();ui.label(cell,t.title+(if(prefs.getBoolean("showTyreTemperature",true)) " · "+t.temperatureText else ""),10f,ui.secondary);ui.space(cell,6);ui.label(cell,t.pressureText(unit)+" "+unit,16f,if(t.warning==true)ui.orange else if(t.pressureKPa==null) ui.secondary else ui.mint,true);cell.contentDescription=t.title+"胎压 "+t.pressureText(unit)+" "+unit+(if(prefs.getBoolean("showTyreTemperature",true)) "，胎温 "+t.temperatureText else "");ui.weighted(row,cell)}
+            panel.addView(row)
+        };root.addView(panel)
+    }
+    private fun closureDetails() {
+        val readings=VehicleClosures.readings(snapshot,provider!="zhiyun")
+        overlay=showSheet("门窗与尾箱") {body,_->
+            ui.label(body,VehicleClosures.title(readings),20f,if(readings.any {it.state=="open"}) ui.orange else ui.white,true);ui.space(body,12)
+            ui.label(body,"已锁车只代表门锁状态，不保证车窗或尾箱已经关闭。这里展示最近上报车况，不根据控制指令推断结果。",14f,ui.secondary);ui.space(body,10)
+            ui.label(body,"最近上报："+snapshot.optString("time").ifBlank {"未提供"},12f,ui.secondary);ui.space(body,16)
+            readings.forEach {r->val row=ui.row();ui.weighted(row,ui.text(r.title,15f));row.addView(ui.text(r.label,14f,if(r.state=="open") ui.orange else ui.secondary));body.addView(row);ui.space(body,14)}
+        }
+    }
+    private fun tile(title: String,subtitle: String,icon: Int,on: Boolean,loading: Boolean,badge: String="",accent: Int=ui.mint,click: ()->Unit): LinearLayout {
+        val color=if(on) (if(accent==ui.orange) 0xFF3D3023.toInt() else ui.accentSurface) else ui.card
+        val tile=ui.panel(16,color,16).apply {minimumHeight=ui.dp(112);background=ui.shape(color,16,if(on) Color.argb(150,Color.red(accent),Color.green(accent),Color.blue(accent)) else Color.TRANSPARENT)}
+        val top=ui.row()
+        if(loading) top.addView(ProgressBar(this).apply {indeterminateTintList=ColorStateList.valueOf(ui.mint)},LinearLayout.LayoutParams(ui.dp(26),ui.dp(26))) else top.addView(ui.icon(icon,26,if(icon==R.drawable.ic_fan && !on) ui.white else accent))
+        ui.weighted(top,View(this),height=1);if(badge.isNotEmpty()) top.addView(ui.text(badge,14f,if(on) accent else ui.secondary,true).apply {tag="air-value"})
+        tile.addView(top);ui.space(tile,13);tile.addView(ui.text(title,17f,ui.white,true).apply {tag="tile-title"});ui.space(tile,3);tile.addView(ui.text(if(loading) "正在执行，请等待车辆回执" else if(pending()!=null) "待确认 · 请查询原回执" else subtitle,11f,if(on) accent else ui.secondary).apply {tag="tile-subtitle";minLines=if(resources.configuration.fontScale>1.15f) 2 else 1;maxLines=2})
+        ui.interactive(tile,canControl(),click);tile.contentDescription="$title，$subtitle";return tile
+    }
+    private fun equalizeTiles(row: LinearLayout) {
+        row.viewTreeObserver.addOnGlobalLayoutListener(object: ViewTreeObserver.OnGlobalLayoutListener {
+            override fun onGlobalLayout() {
+                val tiles=(0 until row.childCount).map {row.getChildAt(it)}.filterIsInstance<LinearLayout>()
+                val height=tiles.maxOfOrNull {it.height} ?: 0
+                if(height<=0) return
+                row.viewTreeObserver.removeOnGlobalLayoutListener(this)
+                tiles.forEach {it.minimumHeight=height}
+            }
+        })
+    }
+    private fun bindAirGesture(tile: View) {
+        if(provider=="qq" || stsp()) return
+        var startX=0f;var startY=0f;var dragging=false;var cancelled=false;var target=temperature
+        val long=Runnable {if(canControl() && !cancelled) {dragging=true;target=temperature;tile.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);tile.parent.requestDisallowInterceptTouchEvent(true);tile.findViewWithTag<TextView>("tile-subtitle")?.text="左右滑动调温 · 松开发送"}}
+        tile.setOnTouchListener {v,event ->
+            if(!canControl()) return@setOnTouchListener false
+            when(event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {startX=event.x;startY=event.y;dragging=false;cancelled=false;handler.postDelayed(long,350)}
+                MotionEvent.ACTION_MOVE -> {
+                    if(!dragging && kotlin.math.abs(event.y-startY)>ui.dp(9)) {cancelled=true;handler.removeCallbacks(long)}
+                    if(dragging) {
+                        val next=(temperature+((event.x-startX)/ui.dp(14)).roundToInt()).coerceIn(16,30)
+                        if(next!=target) {target=next;v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)}
+                        tile.findViewWithTag<TextView>("air-value")?.text="${target}°C"
+                    }
+                }
+                MotionEvent.ACTION_UP -> {handler.removeCallbacks(long);v.parent.requestDisallowInterceptTouchEvent(false);if(dragging) {dragging=false;request(Action.AIR_ON,target,minutes)} else if(!cancelled) v.performClick()}
+                MotionEvent.ACTION_CANCEL -> {handler.removeCallbacks(long);dragging=false;cancelled=true;tile.findViewWithTag<TextView>("air-value")?.text="${temperature}°C";tile.findViewWithTag<TextView>("tile-subtitle")?.text="点按开关 · 长按滑调";v.parent.requestDisallowInterceptTouchEvent(false)}
+            };true
+        }
+        tile.isLongClickable=true
+    }
+    private fun number(key: String): String {val raw=snapshot.optString(key);val n=raw.toDoubleOrNull();return if(n!=null && n.isFinite() && n>=0 && n<9e15) raw else "—"}
+    private fun windowState()=VehicleWindows.summary(snapshot) ?: "状态未知"
+    private fun carName(car: JSONObject): String {
+        val fallback=listOf("vehicleName","carName","seriesName","modelName","typeDesc").map {car.optString(it)}.firstOrNull {it.isNotBlank()} ?: "我的爱车"
+        return VehicleAliases.name(this,provider,car.optString("vin"),fallback)
+    }
+    private fun chooseProvider() {
+        android.widget.Toast.makeText(this,"本应用固定使用捷途车控，不提供车辆服务切换",android.widget.Toast.LENGTH_SHORT).show()
+    }
+    private fun renameVehicle() {
+        val car=selected ?: return
+        overlay=showSheet("车辆别名") {body,dialog->
+            val field=entry("为爱车起个名字",InputType.TYPE_CLASS_TEXT).apply {setText(VehicleAliases.get(this@MainActivity,provider,car.getString("vin")) ?: "")};body.addView(field)
+            ui.label(body,"仅修改本机显示名称，留空恢复原名。最多 30 字。",12f,ui.secondary);ui.space(body,16)
+            body.addView(ui.action("保存名称") {val value=field.text.toString();dialog.dismiss();task("正在保存…",{VehicleAliases.set(this,provider,car.getString("vin"),value)})})
+        }
+    }
+    private fun emptyGarage() {
+        val panel=ui.panel(24);ui.label(panel,if(cars.isEmpty()) "还没有绑定车辆" else "选择一辆爱车",22f,ui.white,true);ui.space(panel,10);ui.label(panel,if(cars.isEmpty()) "请确认奇瑞账号已绑定车辆，然后重新加载。" else "多车账号需要先选择车辆，再查看车况和控制。",14f,ui.secondary);ui.space(panel,22)
+        panel.addView(ui.action(if(cars.isEmpty()) "重新加载" else "选择车辆",true,!busy) {if(cars.isEmpty()) task("正在加载车辆…",{loadCars()}) else chooseCar()});root.addView(panel)
+    }
+    private fun pendingCard(ticket: CommandTicket) {
+        val panel=ui.panel(15,0xFF352B20.toInt(),18);ui.label(panel,"指令结果待确认 · ${ticket.vin.takeLast(4)}",14f,ui.orange,true);ui.space(panel,6);ui.label(panel,if(ticket.seq.isBlank()) "未取得服务端回执编号，请先核实实际车况。" else "请查询原回执，确认前暂不发送新的车控。",12f,ui.secondary);ui.space(panel,10)
+        panel.addView(ui.action("查询原回执",false,!busy && ticket.seq.isNotBlank()) {task("正在查询原指令…",{val result=service.receipt(false);if(result.status in listOf("success","failed")) {try {val fresh=readSnapshot(ticket.vin);if(selected?.optString("vin")==ticket.vin) snapshot=fresh} catch(e: SessionExpiredException) {throw e} catch(_: Exception) {invalidateSnapshot(ticket.vin)}};notice=VehicleService.resultMessage(result);noticeKind=when(result.status) {"success"->"success";"failed"->"error";else->"pending"}})});ui.space(panel,6)
+        panel.addView(ui.action("处理旧记录",false,!busy) {
+            confirm("仅清除本机跟踪记录？","请先核实 VIN 尾号 ${ticket.vin.takeLast(4)} 的实际车况。清除不会撤销、重发远端指令，也不代表执行成功。","已核实，仅清除") {
+                task("正在清除本机记录…",{service.dismissPending(ticket);notice="本机旧记录已清除";noticeKind="info"})
+            }
+        });root.addView(panel);ui.space(root,14)
+        if(provider=="qq") root.addView(ui.action("绑定已授权QQ车辆",false,!busy) {bindQQVehicle()})
+    }
+    private fun chooseCar() {
+        if(busy) return
+        overlay=showSheet("选择车辆") {body,dialog ->
+            if(cars.isEmpty()) ui.label(body,"当前账号暂无绑定车辆",15f,ui.secondary)
+            if(provider=="qq") {body.addView(ui.action("绑定已授权QQ车辆",false) {dialog.dismiss();bindQQVehicle()});ui.space(body,12)}
+            cars.forEach {car ->
+                body.addView(ui.listRow(carName(car),"VIN 尾号 ${car.optString("vin").takeLast(4)} · ${if(provider=="qq") "QQ" else if(car.optString("platform")=="1") "DTSP" else "NTSP"}",if(selected?.optString("vin")==car.optString("vin")) R.drawable.ic_check else R.drawable.ic_car) {
+                    dialog.dismiss();selected=car;snapshot=JSONObject();notice="";val climate=climateByVIN[car.optString("vin")] ?: (if(provider=="qq") 25 to 5 else 24 to 10);temperature=climate.first;minutes=climate.second
+                    if(preview) {snapshot=previewState();render(false)} else {render(false);refresh(false)}
+                });ui.space(body,6)
+                if(provider=="qq" && car.optBoolean("manualBinding")) body.addView(ui.action("移除尾号${car.optString("vin").takeLast(4)}的本地绑定",false,!busy) {
+                    dialog.dismiss();confirm("移除本地QQ绑定？","只移除此App的手动VIN记录，不注销车辆、不修改服务端授权。","移除绑定") {if(provider=="qq") task("正在移除本地绑定…",{service.unbindLocalVehicle(car.getString("vin"));loadCars()})}
+                })
+            }
+        }
+    }
+    private fun requestToggle(group: String,temp: Int=temperature,duration: Int=minutes) {
+        if(!canControl() || VehicleExecution.isBusy) return
+        if(group=="ENGINE" && VehiclePresentation.electric(selected!!)) return
+        val vin=selected!!.getString("vin");val serviceProvider=provider
+        val shown=JSONObject(snapshot.toString());val expected=WidgetToggle.next(group,shown)
+        if(preview) {
+            if(expected==null) {notice="状态未知，请先刷新车况";render();return}
+            request(expected,temp,duration,group);return
+        }
+        if(BleHomeBridge.isSessionReady(vin) && group in setOf("LOCK","ENGINE")) {
+            val bleAction=expected ?: if(group=="LOCK") Action.UNLOCK else Action.START
+            request(bleAction,temp,duration,null);return
+        }
+        val account=service.accountTag();val generation=interactionGeneration;var resolved: Action?=null
+        checkingGroup=group
+        task("正在核对${StatefulControl.titles.getValue(group)}状态…",{
+            try {
+                val fresh=readSnapshot(vin);snapshot=fresh;resolved=StatefulControl.resolve(group,shown,fresh)
+                if(resolved==null) {notice=if(WidgetToggle.next(group,fresh)==null) "状态未知，未发送指令，请稍后刷新" else "车况已更新，请核对按钮后再次点击";noticeKind="info"}
+            } finally {checkingGroup=""}
+        },{
+            if(foreground && generation==interactionGeneration && provider==serviceProvider && selected?.optString("vin")==vin && service.accountTag()==account) resolved?.let {request(it,temp,duration,group)}
+        })
+    }
+    private fun request(action: Action,temp: Int=temperature,duration: Int=minutes,toggleGroup: String?=null) {
+        if(provider=="zhiyun" && action==Action.AIR_OFF) {
+            confirm("关闭智云空调？","关闭空调可能同时使发动机熄火。请确认车辆状态。","确认关闭") {sendRequest(action,temp,duration,true,toggleGroup)}
+        } else sendRequest(action,temp,duration,toggleGroup=toggleGroup)
+    }
+    private fun sendRequest(action: Action,temp: Int,duration: Int,alreadyConfirmed: Boolean=false,toggleGroup: String?=null) {
+        if(VehicleExecution.isBusy) {Toast.makeText(this,"车控正在执行，请稍候",Toast.LENGTH_SHORT).show();return}
+        if(!canControl()) return
+        if(!permissions.allows("basic:"+action.name) || !VehiclePresentation.allows(action,selected!!)) {Toast.makeText(this,"当前车型不支持此操作",Toast.LENGTH_SHORT).show();return}
+        val vin=selected!!.getString("vin");val boundProvider=provider;val boundAccount=if(preview) "preview" else service.accountTag();val generation=interactionGeneration
+        val send=send@{
+            if(!foreground || generation!=interactionGeneration || !canControl() || selected?.optString("vin")!=vin || provider!=boundProvider || (!preview && service.accountTag()!=boundAccount)) {notice="车辆或页面状态已变化，请处理原回执或重新点击操作";noticeKind="info";render();return@send}
+            if(toggleGroup!=null && WidgetToggle.next(toggleGroup,snapshot)!=action) {notice="车况已变化，请重新点击开关";render();return@send}
+            if(VehicleExecution.isBusy) {Toast.makeText(this,"车控正在执行，请稍候",Toast.LENGTH_SHORT).show();return@send}
+            activeAction=action
+            if(preview) performPreview(action,temp,duration)
+            else if(BleHomeBridge.isSessionReady(vin) && BleHomeBridge.supports(action)) {
+                busy=true; operationTitle="蓝牙离线发送「${actionTitle(action)}」…"; render()
+                val dispatched=BleHomeBridge.sendControl(vin,action) { ok, msg ->
+                    runOnUiThread {
+                        if(isDestroyed) return@runOnUiThread
+                        busy=false; activeAction=null
+                        if(ok) {
+                            when(action) {
+                                Action.LOCK -> snapshot.put("doorLock","0")
+                                Action.UNLOCK -> snapshot.put("doorLock","1")
+                                Action.START -> snapshot.put("engineState","1")
+                                Action.STOP -> snapshot.put("engineState","0")
+                                Action.CLOSE -> snapshot.put("windowStatus","0")
+                                Action.VENT -> snapshot.put("windowStatus","2")
+                                else -> Unit
+                            }
+                            notice="蓝牙离线 · $msg"; noticeKind="success"
+                        } else {
+                            notice=msg; noticeKind="error"
+                        }
+                        render()
+                    }
+                }
+                if(!dispatched) {
+                    busy=false; activeAction=null; render()
+                }
+            } else task("正在发送「${actionTitle(action)}」…",{
+                DiagnosticLog.current?.record("command.trigger",JSONObject().put("action",action.name).put("vin",vin))
+                if(toggleGroup!=null) {
+                    val fresh=readSnapshot(vin);snapshot=fresh
+                    check(WidgetToggle.next(toggleGroup,fresh)==action) {"车况已变化，未发送指令，请核对后重新点击开关。"}
+                }
+                service.submit(action,vin,temp,duration)
+                runOnUiThread {if(!isDestroyed) {operationTitle="已受理，等待车辆最终回执…";render()}}
+                val result=service.receipt(true);notice="${actionTitle(action)}："+VehicleService.resultMessage(result);noticeKind=when(result.status) {"success"->"success";"failed"->"error";else->"pending"}
+                if(result.status=="success" && action==Action.AIR_ON) {temperature=temp;minutes=duration;climateByVIN[vin]=temp to duration}
+                try {snapshot=readSnapshot(vin);lastRefreshAt=android.os.SystemClock.elapsedRealtime();refreshQueued=false} catch(e: Exception) {if(e is SessionExpiredException) throw e;invalidateSnapshot(vin);notice+="；车况可稍后刷新"}
+            })
+        }
+        if((preferences.getBoolean("confirm",true) || stsp() || provider=="jetour") && !alreadyConfirmed) {
+            val hint=if(stsp()) "STSP实验适配：不设置空调/发动机运行时长，需自行确认关闭；车况可能是历史快照。"+(if(preview) "\n本次仅更新演示状态，不发送真实指令。" else "\n将向 VIN 尾号 ${vin.takeLast(4)} 发送真实操作。") else if(preview) "仅更新演示状态，不会发送真实指令。" else when(action) {
+                Action.START -> "将远程启动发动机 15 分钟，请确认车辆停放在室外通风且安全的位置。"
+                Action.UNLOCK -> "将远程解锁车门，请确认车辆周围安全。"
+                Action.TAIL_OPEN -> "将远程打开尾门，请确认后方有足够空间。"
+                Action.OPEN -> "将远程降下车窗，请确认天气和停车环境安全。"
+                else -> "将向 VIN 尾号 ${vin.takeLast(4)} 发送真实车辆指令。"
+            }
+            confirm("确认${actionTitle(action)}？",hint,"确认发送",send)
+        } else send()
+    }
+    private fun performPreview(action: Action,temp: Int,duration: Int) {
+        busy=true;operationTitle="演示：正在发送「${actionTitle(action)}」…";render()
+        handler.postDelayed({
+            when(action) {
+                Action.LOCK -> snapshot.put("doorLock","0");Action.UNLOCK -> snapshot.put("doorLock","1")
+                Action.START -> snapshot.put("engineState","1");Action.STOP -> snapshot.put("engineState","0")
+                Action.AIR_ON -> {snapshot.put("airState","0");temperature=temp;minutes=duration;climateByVIN[selected!!.getString("vin")]=temp to duration}
+                Action.AIR_OFF -> snapshot.put("airState","1")
+                Action.CLOSE -> snapshot.put("windowStatus","0");Action.OPEN -> snapshot.put("windowStatus","1");Action.VENT -> snapshot.put("windowStatus","2")
+                else -> Unit
+            }
+            if(action in listOf(Action.CLOSE,Action.OPEN,Action.VENT) && VehicleWindows.readings(snapshot).isNotEmpty()) {
+                val value=when(action) {Action.CLOSE->"2";Action.OPEN->"open";else->"vent"}
+                listOf("frontLeft","frontRight","backLeft","backRight").forEach {snapshot.put(it+"WindowState",value)}
+            }
+            snapshot=VehiclePresentation.snapshot(snapshot,selected!!.optString("platform"))
+            busy=false;activeAction=null;notice="演示：${actionTitle(action)}成功";noticeKind="success";render()
+        },700)
+    }
+    private fun showSheet(title: String,dismissible: Boolean=true,body: (LinearLayout,Dialog)->Unit): Dialog = ui.sheet(this,title,dismissible=dismissible,onDismiss={
+        handler.postDelayed({if(!isDestroyed) {requestRefresh();maybeShowControlGuide()}},200)
+    },body=body)
+    private fun confirm(title: String,message: String,positive: String,send: ()->Unit) {
+        overlay=showSheet(title) {body,dialog ->
+            ui.label(body,message,15f,ui.secondary);ui.space(body,24)
+            body.addView(ui.action(positive,true) {dialog.dismiss();send()});ui.space(body,8)
+            body.addView(ui.action("取消") {dialog.dismiss();render()})
+        }
+        overlay?.setOnDismissListener {if(!isDestroyed && !busy) render()}
+    }
+    private fun climate() {
+        if(VehicleExecution.isBusy) {Toast.makeText(this,"车控正在执行，请稍候",Toast.LENGTH_SHORT).show();return}
+        if(!canControl()) return
+        overlay=showSheet("空调控制") {body,dialog ->
+            if(provider=="qq") {
+                ui.label(body,"QQ当前仅开放已验证的25℃、5分钟空调参数。",14f,ui.secondary);ui.space(body,16)
+                body.addView(ui.action(WidgetToggle.next("AIR",snapshot)?.title ?: "刷新空调状态",true) {dialog.dismiss();requestToggle("AIR",25,5)})
+                return@showSheet
+            }
+            var target=temperature;var duration=minutes
+            val display=ui.text("${target}°C",58f,ui.mint).apply {gravity=Gravity.CENTER;typeface=Typeface.create("sans-serif-light",Typeface.NORMAL)};body.addView(display);ui.space(body,4)
+            ui.label(body,"目标温度",13f,ui.secondary).apply {gravity=Gravity.CENTER};ui.space(body,18)
+            val seek=SeekBar(this).apply {max=14;progress=target-16;progressTintList=ColorStateList.valueOf(ui.mint);thumbTintList=ColorStateList.valueOf(ui.mint);contentDescription="目标温度 16 至 30 摄氏度"}
+            seek.setOnSeekBarChangeListener(object: SeekBar.OnSeekBarChangeListener {override fun onProgressChanged(s: SeekBar?,p: Int,user: Boolean) {target=p+16;display.text="${target}°C"};override fun onStartTrackingTouch(s: SeekBar?) {};override fun onStopTrackingTouch(s: SeekBar?) {}})
+            body.addView(seek);val bounds=ui.row();ui.weighted(bounds,ui.text("16°C",12f,ui.secondary));bounds.addView(ui.text("30°C",12f,ui.secondary));body.addView(bounds);ui.space(body,24)
+            val durationRow=ui.row();ui.weighted(durationRow,ui.text("运行时长",15f,ui.white,true))
+            val value=ui.text("${duration} 分钟",14f,ui.mint,true)
+            durationRow.addView(ui.iconButton(R.drawable.ic_minus,"减少 5 分钟") {duration=(duration-5).coerceAtLeast(5);value.text="${duration} 分钟"});ui.gap(durationRow,8);durationRow.addView(value);ui.gap(durationRow,8);durationRow.addView(ui.iconButton(R.drawable.ic_plus,"增加 5 分钟") {duration=(duration+5).coerceAtMost(if(provider=="zhiyun") 15 else 30);value.text="${duration} 分钟"});if(!stsp()) body.addView(durationRow) else ui.label(body,"STSP不设置运行时长，关闭需明确发送关闭空调指令。",14f,ui.orange)
+            ui.space(body,24)
+            if(stsp()) {
+                ui.label(body,"空调状态待确认，不根据未确认枚举切换方向。",14f,ui.secondary);ui.space(body,10)
+                body.addView(ui.action("开启空调",true) {dialog.dismiss();request(Action.AIR_ON,target,duration)});ui.space(body,8)
+                body.addView(ui.action("关闭空调") {dialog.dismiss();request(Action.AIR_OFF)})
+            } else {
+            val next=WidgetToggle.next("AIR",snapshot)
+            ui.label(body,"当前空调："+StatefulControl.state("AIR",snapshot),14f,ui.mint,true);ui.space(body,10)
+            body.addView(ui.action(next?.title ?: "刷新空调状态",true) {dialog.dismiss();requestToggle("AIR",target,duration)})
+            if(next==Action.AIR_OFF) {ui.space(body,8);body.addView(ui.action(if(stsp()) "应用新的温度" else "应用新的温度与时长",false) {dialog.dismiss();request(Action.AIR_ON,target,duration)})}
+            }
+            ui.space(body,16)
+            ui.label(body,if(stsp()) "温度在最终成功回执后更新。不承诺自动关闭，请自行核实车辆。" else "温度与时长在车辆最终成功回执后更新。具体车型支持以回执为准。",12f,ui.secondary)
+        }
+    }
+    private fun engineOptions() {
+        overlay=showSheet("发动机控制") {body,dialog->
+            ui.label(body,"STSP发动机状态待确认，请明确选择操作。运行时长由车辆决定，不承诺定时关闭。",14f,ui.orange);ui.space(body,20)
+            body.addView(ui.action("启动发动机",true,canControl()) {dialog.dismiss();request(Action.START)});ui.space(body,10)
+            body.addView(ui.action("熄火",false,canControl()) {dialog.dismiss();request(Action.STOP)})
+        }
+    }
+    private fun zhiyunControl(action: String) {
+        executeConfigured(ConfiguredControl(title=ConfiguredControl.extras.getValue(action),action=action))
+    }
+    private fun sunroof() {
+        val car=selected ?: return
+        if(!permissions.sunroof || !canControl()) return
+        val type=car.optString("sunroofType").takeIf {it in setOf("0","1")} ?: "0"
+        overlay=showSheet("天窗控制") {body,dialog->
+            val options=listOf("1" to "zhiyun:sunroofOpen","2" to "zhiyun:sunroofVent","0" to "zhiyun:sunroofClose")
+            options.forEach {(value,action)->
+                val title=ConfiguredControl.extras.getValue(action)
+                body.addView(ui.action(title,false,canControl()) {
+                    dialog.dismiss()
+                    if(provider=="zhiyun") zhiyunControl(action)
+                    else executeConfigured(ConfiguredControl(title=title,action="sunroof",
+                        parameters=JSONObject().put("skylightType",type).put("controlType",value)))
+                })
+                ui.space(body,8)
+            }
+        }
+    }
+    private fun tailgate() {
+        if(!permissions.hasTailgate || !canControl()) return
+        if(permissions.trunkUnlock && !permissions.tailgateOpen && !permissions.tailgateClose) {
+            zhiyunControl("zhiyun:trunkUnlock")
+            return
+        }
+        overlay=showSheet("尾门控制") {body,dialog ->
+            ui.label(body,"操作前请确认车后方有足够空间。",14f,ui.secondary)
+            fun option(title: String,work: ()->Unit) {
+                ui.space(body,10)
+                body.addView(ui.action(title,false,canControl()) {dialog.dismiss();work()})
+            }
+            if(permissions.tailgateOpen) option("打开尾门") {
+                if(provider=="zhiyun") zhiyunControl("zhiyun:electricTailgateOpen") else request(Action.TAIL_OPEN)
+            }
+            if(permissions.tailgateClose) option("关闭尾门") {
+                if(provider=="zhiyun") zhiyunControl("zhiyun:electricTailgateClose") else request(Action.TAIL_CLOSE)
+            }
+            if(permissions.trunkUnlock) option("仅解锁后备箱") {zhiyunControl("zhiyun:trunkUnlock")}
+        }
+    }
+    private fun location() {
+        val car=selected ?: return
+        startActivity(Intent(this,VehicleMapActivity::class.java).putExtra("vin",car.getString("vin")).putExtra("provider",provider).putExtra("name",carName(car)).putExtra("preview",preview))
+    }
+    private fun openUpdates() {android.widget.Toast.makeText(this,"开源版已关闭在线更新，请前往项目仓库获取新版本",android.widget.Toast.LENGTH_SHORT).show()}
+    private fun settings() {
+        overlay=showSheet("设置与账号") {body,dialog ->
+            profileContent(body,dialog)
+        }
+    }
+    private fun profileContent(body: LinearLayout,dialog: Dialog?) {
+            if(provider=="qq") {body.addView(ui.listRow("QQ车辆 VIN 绑定","暂不能自动获取车辆，请输入本人已授权车辆的17位VIN",R.drawable.ic_car,!busy && loggedIn) {dialog?.dismiss();bindQQVehicle()});ui.space(body,16)}
+            ui.label(body,"我的",25f,ui.white,true);ui.space(body,20)
+            val appearance=ui.panel(16)
+            ui.label(appearance,"外观主题",15f,ui.white,true);ui.space(appearance,12)
+            val themes=ui.row().apply {background=ui.shape(ui.tileSurface,12,ui.border);setPadding(ui.dp(4),ui.dp(4),ui.dp(4),ui.dp(4))}
+            val appearancePrefs=getSharedPreferences("appearance",MODE_PRIVATE)
+            listOf("system" to "跟随系统","light" to "浅色","dark" to "深色").forEachIndexed {idx,(key,title)->
+                if(idx>0) ui.gap(themes,4)
+                val active=appearancePrefs.getString("displayMode","system")==key
+                val btn=ui.text(title,14f,if(active) ui.accentText else ui.secondary,active).apply {
+                    gravity=Gravity.CENTER;minHeight=ui.dp(42);setPadding(ui.dp(8),ui.dp(8),ui.dp(8),ui.dp(8))
+                    if(active) background=ui.shape(ui.mint,9)
+                }
+                ui.interactive(btn) {appearancePrefs.edit().putString("displayMode",key).apply();dialog?.dismiss();render()}
+                ui.weighted(themes,btn)
+            }
+            appearance.addView(themes);body.addView(appearance);ui.space(body,16)
+            ui.label(body,"快捷触发方式",12f,ui.secondary,true);ui.space(body,8)
+            val gestures=ui.panel(0,ui.card,16)
+            listOf("holdEngine" to "启动 / 熄火","holdUnlock" to "解锁车门").forEachIndexed {idx,(key,title)->
+                if(idx>0) ui.line(gestures,16)
+                val isHold=preferences.getBoolean(key,true)
+                val row=ui.row().apply {setPadding(ui.dp(16),ui.dp(12),ui.dp(14),ui.dp(12));minimumHeight=ui.dp(56)}
+                ui.weighted(row,ui.text(title,15f,ui.white,true))
+                val toggle=ui.text(if(isHold) "长按" else "点按",13f,ui.mint,true).apply {
+                    gravity=Gravity.CENTER;minHeight=ui.dp(36);setPadding(ui.dp(14),ui.dp(6),ui.dp(14),ui.dp(6))
+                    background=ui.shape(ui.tileSurface,10,ui.border)
+                }
+                ui.interactive(toggle) {preferences.edit().putBoolean(key,!isHold).apply();dialog?.dismiss();render()}
+                row.addView(toggle)
+                gestures.addView(row)
+            }
+            body.addView(gestures);ui.space(body,18)
+            ui.label(body,"我的车辆",12f,ui.secondary,true);ui.space(body,8)
+            if(cars.isNotEmpty()) {
+                val carList=ui.panel(0,ui.card,16)
+                cars.forEachIndexed {idx,car->
+                    if(idx>0) ui.line(carList,52)
+                    carList.addView(ui.listRow(carName(car),"VIN ···· "+car.optString("vin").takeLast(4),if(selected?.optString("vin")==car.optString("vin"))R.drawable.ic_check else R.drawable.ic_car,!busy) {
+                        dialog?.dismiss();selected=car;snapshot=JSONObject();notice="";val climate=climateByVIN[car.optString("vin")] ?: (if(provider=="qq")25 to 5 else 24 to 10);temperature=climate.first;minutes=climate.second
+                        if(preview) {snapshot=previewState();render(false)} else {render(false);refresh(false)}
+                    })
+                }
+                body.addView(carList);ui.space(body,14)
+            }
+            val account=ui.panel(0,ui.card,16)
+            account.addView(ui.listRow(if(preview) "本地演示" else VehicleProviders.title(provider)+"账号","${cars.size} 辆绑定车辆 · 切换爱车",R.drawable.ic_person) {dialog?.dismiss();chooseCar()});body.addView(account);ui.space(body,20)
+            ui.label(body,"车辆",12f,ui.secondary,true);ui.space(body,8)
+            val vehicleSettings=ui.panel(0,ui.card,16)
+            vehicleSettings.addView(ui.listRow("车辆服务：捷途汽车","通用开源版固定捷途车控（其他品牌已移除）",R.drawable.ic_car,false) {})
+            if(selected!=null) {ui.line(vehicleSettings,52);vehicleSettings.addView(ui.listRow("车辆别名",selected?.let {carName(it)} ?: "",R.drawable.ic_car) {dialog?.dismiss();renameVehicle()})}
+            body.addView(vehicleSettings)
+            ui.space(body,18)
+            ui.label(body,"交互偏好",12f,ui.secondary,true);ui.space(body,8)
+            val confirmCard=ui.panel(0,ui.card,16)
+            confirmCard.addView(Switch(this).apply {text="所有车控前均弹窗确认";setTextColor(ui.white);textSize=15f;minHeight=ui.dp(56);setPadding(ui.dp(16),ui.dp(12),ui.dp(14),ui.dp(12));isChecked=preferences.getBoolean("confirm",true);thumbTintList=ColorStateList.valueOf(ui.mint);setOnCheckedChangeListener {_,v->preferences.edit().putBoolean("confirm",v).apply()}})
+            body.addView(confirmCard)
+            ui.space(body,6);ui.label(body,"开启后，每次发送前确认；关闭后可一键发送车控。",12f,ui.secondary);ui.space(body,22)
+            ui.label(body,"应用",12f,ui.secondary,true);ui.space(body,8)
+            val tools=ui.panel(0,ui.card,18)
+            val installed=packageManager.getPackageInfo(packageName,0)
+            tools.addView(ui.listRow("蓝牙数字钥匙","BLE 解锁/上锁 · 走近自动解锁/远离上锁 · 可选云控兜底",R.drawable.ic_lock) {dialog?.dismiss();startActivity(Intent(this,KeyActivity::class.java).putExtra("vin",selected?.optString("vin").orEmpty()))});ui.line(tools,52)
+            tools.addView(ui.listRow("充电停充","按目标 SOC（70/80/90/100 或自定义）自动停充（需自建云控后端）",R.drawable.ic_power) {dialog?.dismiss();startActivity(Intent(this,ChargeActivity::class.java))});ui.line(tools,52)
+            tools.addView(ui.listRow("主题与显示","主题色、胎压单位与首页显示",R.drawable.ic_info) {dialog?.dismiss();startActivity(Intent(this,ThemeSettingsActivity::class.java))});ui.line(tools,52)
+            tools.addView(ui.listRow("操作引导","单按钮开关、状态反馈与小组件确认",R.drawable.ic_info) {dialog?.dismiss();startActivity(Intent(this,ControlGuideActivity::class.java).putExtra("stsp",stsp()))});ui.line(tools,52)
+            tools.addView(ui.listRow("小组件后台刷新","可调间隔 · 最低10秒",R.drawable.ic_info) {dialog?.dismiss();startActivity(Intent(this,WidgetRefreshSettingsActivity::class.java))});ui.line(tools,52)
+            tools.addView(ui.listRow("桌面小组件","在桌面直接操作爱车",R.drawable.ic_car) {dialog?.dismiss();startActivity(Intent(this,WidgetConfigureActivity::class.java))});ui.line(tools,52)
+            tools.addView(ui.listRow("桌面快捷操作","长按 App 图标 · 自定义操作菜单",R.drawable.ic_car) {dialog?.dismiss();startActivity(Intent(this,HomeQuickActionsSettingsActivity::class.java).putExtra("preview",preview))});ui.line(tools,52)
+            tools.addView(ui.listRow("诊断模式与日志","本机保存 · 默认关闭",R.drawable.ic_info) {dialog?.dismiss();startActivity(Intent(this,DiagnosticActivity::class.java))});body.addView(tools);ui.space(body,22)
+            body.addView(ui.action(if(preview) "退出演示" else "退出登录") {
+                dialog?.dismiss();confirm("退出登录？","待确认指令会安全保留，重新登录后可继续查询。","退出登录") {
+                    if(preview) {loggedIn=false;notice="";render(false)} else task("正在退出…",{service.logout();runCatching {garageCache.clear(provider)};loggedIn=false;selected=null;cars=emptyList();snapshot=JSONObject();notice="已退出登录，未确认指令已保留";noticeKind="info"})
+                }
+            });ui.space(body,12);ui.label(body,"CheryVehicleSDK ${getString(R.string.vehicle_sdk_version)} · 独立非官方客户端",11f,ui.secondary)
+    }
+    private fun openHomeTopLayoutEditor() {
+        var config=HomeTopLayoutStore.load(this)
+        overlay?.dismiss()
+        overlay=showSheet("首页顶部自定义") { body, dialog ->
+            fun rebuild() {
+                body.removeAllViews()
+                ui.label(body,"顶部组件上下位置",12f,ui.secondary,true);ui.space(body,8)
+                val orderRow=ui.row().apply {background=ui.shape(ui.tileSurface,12,ui.border);setPadding(ui.dp(4),ui.dp(4),ui.dp(4),ui.dp(4))}
+                listOf(false to "车况条在上 · 展台在下", true to "展台在上 · 车况条在下").forEachIndexed { idx, (carFirstVal, label) ->
+                    if(idx>0) ui.gap(orderRow,4)
+                    val active=config.carFirst==carFirstVal
+                    val btn=ui.text(label,12f,if(active) ui.accentText else ui.secondary,active).apply {
+                        gravity=Gravity.CENTER;setPadding(ui.dp(8),ui.dp(10),ui.dp(8),ui.dp(10))
+                        background=if(active) ui.shape(ui.mint,10) else null
+                        ui.interactive(this) { config=config.copy(carFirst=carFirstVal); HomeTopLayoutStore.save(this@MainActivity,config); rebuild(); render(false) }
+                    }
+                    ui.weighted(orderRow,btn)
+                }
+                body.addView(orderRow);ui.space(body,18)
+                val hdr=ui.row()
+                ui.weighted(hdr,ui.text("车况数据条栏位（${config.slots.size}/8）",12f,ui.secondary,true))
+                if(config.slots.size<8) {
+                    val addBtn=ui.text("+ 添加栏位",12f,ui.mint,true).apply {
+                        setPadding(ui.dp(8),ui.dp(4),ui.dp(8),ui.dp(4))
+                        ui.interactive(this) {
+                            val next=HomeTopLayoutStore.nextAddSlot(config.slots) ?: return@interactive
+                            config=config.copy(slots=config.slots + next); HomeTopLayoutStore.save(this@MainActivity,config); rebuild(); render(false)
+                        }
+                    }
+                    hdr.addView(addBtn)
+                }
+                body.addView(hdr);ui.space(body,8)
+                val listCard=ui.panel(0,ui.tileSurface,16)
+                config.slots.forEachIndexed { idx, slot ->
+                    if(idx>0) ui.line(listCard,14)
+                    val itemRow=ui.row().apply {setPadding(ui.dp(14),ui.dp(12),ui.dp(10),ui.dp(12))}
+                    val info=ui.column()
+                    val titleStr=(if(slot.title.isEmpty()) "自动标题" else slot.title)+(if(slot.unit.isEmpty()) "" else " · ${slot.unit}")
+                    ui.label(info,"${idx+1}. $titleStr",14f,ui.white,true)
+                    ui.space(info,3)
+                    ui.label(info,HomeTopLayoutStore.displayName(slot.fieldKey),11f,ui.secondary)
+                    ui.interactive(info) { editTelemetrySlot(idx, config) { updated -> config=updated; HomeTopLayoutStore.save(this@MainActivity,config); rebuild(); render(false) } }
+                    ui.weighted(itemRow,info)
+                    if(idx>0) {
+                        val up=ui.text("↑",14f,ui.secondary,true).apply { setPadding(ui.dp(8),ui.dp(6),ui.dp(8),ui.dp(6)); ui.interactive(this) { val m=config.slots.toMutableList(); val tmp=m[idx]; m[idx]=m[idx-1]; m[idx-1]=tmp; config=config.copy(slots=m); HomeTopLayoutStore.save(this@MainActivity,config); rebuild(); render(false) } }
+                        itemRow.addView(up)
+                    }
+                    if(idx<config.slots.size-1) {
+                        val dn=ui.text("↓",14f,ui.secondary,true).apply { setPadding(ui.dp(8),ui.dp(6),ui.dp(8),ui.dp(6)); ui.interactive(this) { val m=config.slots.toMutableList(); val tmp=m[idx]; m[idx]=m[idx+1]; m[idx+1]=tmp; config=config.copy(slots=m); HomeTopLayoutStore.save(this@MainActivity,config); rebuild(); render(false) } }
+                        itemRow.addView(dn)
+                    }
+                    if(config.slots.size>2) {
+                        val del=ui.text("删",12f,ui.red,true).apply { setPadding(ui.dp(8),ui.dp(6),ui.dp(8),ui.dp(6)); ui.interactive(this) { val m=config.slots.toMutableList(); m.removeAt(idx); config=config.copy(slots=m); HomeTopLayoutStore.save(this@MainActivity,config); rebuild(); render(false) } }
+                        itemRow.addView(del)
+                    }
+                    listCard.addView(itemRow)
+                }
+                body.addView(listCard);ui.space(body,18)
+                ui.label(body,"车模四角标签（点击绑定车况字段）",12f,ui.secondary,true);ui.space(body,8)
+                val badgeCard=ui.panel(0,ui.tileSurface,16)
+                config.stageBadges.forEachIndexed { idx, b ->
+                    if(idx>0) ui.line(badgeCard,14)
+                    val bRow=ui.row().apply {setPadding(ui.dp(14),ui.dp(10),ui.dp(10),ui.dp(10))}
+                    val bInfo=ui.column()
+                    val titleStr=(if(b.title.isEmpty()) b.positionName else "${b.positionName} · ${b.title}")+(if(b.unit.isEmpty()) "" else " (${b.unit})")
+                    ui.label(bInfo,titleStr,14f,if(b.enabled) ui.white else ui.secondary,true)
+                    ui.space(bInfo,3)
+                    ui.label(bInfo,HomeTopLayoutStore.displayName(b.fieldKey),11f,ui.secondary)
+                    ui.interactive(bInfo) { editStageBadge(idx, config) { updated -> config=updated; HomeTopLayoutStore.save(this@MainActivity,config); rebuild(); render(false) } }
+                    ui.weighted(bRow,bInfo)
+                    val sw=Switch(this@MainActivity).apply {
+                        isChecked=b.enabled; thumbTintList=ColorStateList.valueOf(ui.mint)
+                        setOnCheckedChangeListener { _, checked ->
+                            val m=config.stageBadges.toMutableList(); m[idx]=b.copy(enabled=checked)
+                            config=config.copy(stageBadges=m); HomeTopLayoutStore.save(this@MainActivity,config); rebuild(); render(false)
+                        }
+                    }
+                    bRow.addView(sw)
+                    badgeCard.addView(bRow)
+                }
+                body.addView(badgeCard);ui.space(body,10)
+                ui.label(body,"提示：点击任意栏位或角标可绑定常用字段或当前车辆最新原始 JSON 字段；长按首页车况条或车模角标也可直达此页。",11f,ui.secondary);ui.space(body,16)
+                body.addView(ui.action("恢复默认布局") { HomeTopLayoutStore.reset(this@MainActivity); config=HomeTopLayoutConfig(); rebuild(); render(false) })
+            }
+            rebuild()
+        }
+    }
+    private fun editTelemetrySlot(index: Int, current: HomeTopLayoutConfig, onSave: (HomeTopLayoutConfig)->Unit) {
+        val slot=current.slots[index]
+        val form=ui.column().apply { setPadding(ui.dp(18),ui.dp(12),ui.dp(18),ui.dp(6)) }
+        ui.label(form,"自定义标题（留空用默认名）",12f,ui.secondary)
+        val titleInput=EditText(this).apply { setText(slot.title); setSingleLine() }; form.addView(titleInput)
+        ui.space(form,8)
+        ui.label(form,"单位（如 %、km、V、℃，可留空）",12f,ui.secondary)
+        val unitInput=EditText(this).apply { setText(slot.unit); setSingleLine() }; form.addView(unitInput)
+        ui.space(form,8)
+        val progressSwitch=Switch(this).apply { text="显示百分比进度条"; isChecked=slot.showProgress }; form.addView(progressSwitch)
+        ui.space(form,8)
+        ui.label(form,"绑定字段（选内置或填 raw:字段名）",12f,ui.secondary)
+        val fieldInput=EditText(this).apply { setText(slot.fieldKey); setSingleLine() }; form.addView(fieldInput)
+        ui.space(form,8)
+        val pickPresetBtn=Button(this).apply {
+            text="选择常用标准字段…"
+            setOnClickListener {
+                val labels=HomeTopLayoutStore.presets.map { it.name }.toTypedArray()
+                android.app.AlertDialog.Builder(this@MainActivity).setTitle("选择常用字段").setItems(labels) { _, which ->
+                    val p=HomeTopLayoutStore.presets[which]
+                    fieldInput.setText(p.key); titleInput.setText(p.defaultTitle); unitInput.setText(p.defaultUnit); progressSwitch.isChecked=p.defaultProgress
+                }.show()
+            }
+        }
+        form.addView(pickPresetBtn)
+        val rawPairs=HomeTopLayoutStore.rawScalarFields(snapshot)
+        if(rawPairs.isNotEmpty()) {
+            val pickRawBtn=Button(this).apply {
+                text="从当前车辆原始 JSON 字段选择（${rawPairs.size} 项）…"
+                setOnClickListener {
+                    val labels=rawPairs.map { "${it.first} = ${it.second}" }.toTypedArray()
+                    android.app.AlertDialog.Builder(this@MainActivity).setTitle("选择原始车况字段").setItems(labels) { _, which ->
+                        val k=rawPairs[which].first
+                        fieldInput.setText("raw:$k")
+                        if(titleInput.text.toString().isBlank()) titleInput.setText(k)
+                    }.show()
+                }
+            }
+            form.addView(pickRawBtn)
+        }
+        val scrollWrap=ScrollView(this).apply { addView(form) }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("编辑第 ${index+1} 栏车况")
+            .setView(scrollWrap)
+            .setNegativeButton("取消",null)
+            .setPositiveButton("保存") { _, _ ->
+                val fk=fieldInput.text.toString().trim().ifEmpty { slot.fieldKey }
+                val updatedSlot=TelemetrySlotConfig(titleInput.text.toString().trim(), unitInput.text.toString().trim(), fk, progressSwitch.isChecked)
+                val next=current.slots.toMutableList(); next[index]=updatedSlot
+                onSave(current.copy(slots=next))
+            }.show()
+    }
+    private fun editStageBadge(index: Int, current: HomeTopLayoutConfig, onSave: (HomeTopLayoutConfig)->Unit) {
+        val b=current.stageBadges[index]
+        val form=ui.column().apply { setPadding(ui.dp(18),ui.dp(12),ui.dp(18),ui.dp(6)) }
+        val enabledSwitch=Switch(this).apply { text="显示此角标"; isChecked=b.enabled }; form.addView(enabledSwitch)
+        ui.space(form,8)
+        ui.label(form,"自定义标题（留空用默认名）",12f,ui.secondary)
+        val titleInput=EditText(this).apply { setText(b.title); setSingleLine() }; form.addView(titleInput)
+        ui.space(form,8)
+        ui.label(form,"单位（如 ℃、V、km、%，可留空）",12f,ui.secondary)
+        val unitInput=EditText(this).apply { setText(b.unit); setSingleLine() }; form.addView(unitInput)
+        ui.space(form,8)
+        ui.label(form,"绑定字段（默认 tyre:${b.id}，或填 raw:字段名）",12f,ui.secondary)
+        val fieldInput=EditText(this).apply { setText(b.fieldKey); setSingleLine() }; form.addView(fieldInput)
+        ui.space(form,8)
+        form.addView(Button(this).apply {
+            text="恢复默认胎压（自动兼容低压报警）"
+            setOnClickListener { fieldInput.setText("tyre:${b.id}"); titleInput.setText(""); unitInput.setText("") }
+        })
+        form.addView(Button(this).apply {
+            text="选择常用标准字段…"
+            setOnClickListener {
+                val labels=HomeTopLayoutStore.presets.map { it.name }.toTypedArray()
+                android.app.AlertDialog.Builder(this@MainActivity).setTitle("选择常用字段").setItems(labels) { _, which ->
+                    val p=HomeTopLayoutStore.presets[which]
+                    fieldInput.setText(p.key); titleInput.setText(p.defaultTitle); unitInput.setText(p.defaultUnit)
+                }.show()
+            }
+        })
+        val rawPairs=HomeTopLayoutStore.rawScalarFields(snapshot)
+        if(rawPairs.isNotEmpty()) {
+            form.addView(Button(this).apply {
+                text="从当前车辆原始 JSON 字段选择（${rawPairs.size} 项）…"
+                setOnClickListener {
+                    val labels=rawPairs.map { "${it.first} = ${it.second}" }.toTypedArray()
+                    android.app.AlertDialog.Builder(this@MainActivity).setTitle("选择原始车况字段").setItems(labels) { _, which ->
+                        val k=rawPairs[which].first
+                        fieldInput.setText("raw:$k")
+                        if(titleInput.text.toString().isBlank()) titleInput.setText(k)
+                    }.show()
+                }
+            })
+        }
+        val scrollWrap=ScrollView(this).apply { addView(form) }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("编辑${b.positionName}")
+            .setView(scrollWrap)
+            .setNegativeButton("取消",null)
+            .setPositiveButton("保存") { _, _ ->
+                val fk=fieldInput.text.toString().trim().ifEmpty { b.fieldKey }
+                val updatedBadge=b.copy(enabled=enabledSwitch.isChecked, title=titleInput.text.toString().trim(), unit=unitInput.text.toString().trim(), fieldKey=fk)
+                val next=current.stageBadges.toMutableList(); next[index]=updatedBadge
+                onSave(current.copy(stageBadges=next))
+            }.show()
+    }
+    private fun showFreeNotice() {
+        if(preferences.getBoolean("freeNoticeAcknowledged.v1",false)) return
+        overlay=showSheet("本 App 完全免费",dismissible=false) {body,dialog ->
+            dialog.setCancelable(false);ui.label(body,"本 App 为开源免费软件，可自由获取与分发，请勿向任何渠道付费购买。\n\n如遇付费售卖，请向相应平台举报。",16f,ui.secondary);ui.space(body,24)
+            body.addView(ui.action("我知道了",true) {preferences.edit().putBoolean("freeNoticeAcknowledged.v1",true).apply();dialog.dismiss()})
+        }
+    }
+}

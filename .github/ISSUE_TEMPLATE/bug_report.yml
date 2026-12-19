@@ -1,0 +1,80 @@
+name: 问题反馈 / Bug report
+description: 报告兼容性、稳定性或功能问题（请先阅读 SECURITY.md 与隐私要求）
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **提交前请务必确认：**
+        - 不要在 Issue 中粘贴真实 VIN、手机号、token、车控密码、车机蓝牙 MAC/广播名、钥匙材料、后端地址、坐标截图或未脱敏日志。
+        - 安全漏洞或疑似敏感信息泄露请按 [SECURITY.md](../SECURITY.md) 私下报告，不要公开。
+        - 建议先运行 `python tools/privacy_scan.py` 检查你要粘贴的内容。
+  - type: input
+    id: app_version
+    attributes:
+      label: 应用版本
+      description: 例如 0.1.0（设置页底部或 APK 文件名）
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: 手机型号与系统
+      placeholder: "例如：荣耀 Magic6 / MagicOS 9 / Android 15"
+    validations:
+      required: true
+  - type: input
+    id: vehicle
+    attributes:
+      label: 车型与年款
+      description: 只需车型/年款/配置，不要填写 VIN、车牌或车架号
+      placeholder: "例如：捷途山海 T2 2025 款"
+    validations:
+      required: true
+  - type: dropdown
+    id: module
+    attributes:
+      label: 涉及模块
+      options:
+        - 账号登录 / 车况
+        - 蓝牙数字钥匙（连接/握手/解锁/上锁）
+        - 无感解锁 / 省电保活
+        - 桌面小组件
+        - 车辆地图 / 行程
+        - 界面 / 主题 / 其他
+    validations:
+      required: true
+  - type: textarea
+    id: what_happened
+    attributes:
+      label: 问题描述
+      description: 实际发生了什么？与预期有什么差异？
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开 …
+        2. 点击 …
+        3. 观察到 …
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 脱敏日志（可选）
+      description: 请先删除/替换手机号、VIN、token、MAC、蓝牙名、密钥等敏感字段
+      render: text
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: 确认
+      options:
+        - label: 我已检查并移除所有个人敏感信息（VIN、手机号、令牌、钥匙材料、MAC、坐标、日志密钥等）
+          required: true
+        - label: 我确认这是非官方开源项目的问题，仅用于本人账号下的本人车辆
+          required: true

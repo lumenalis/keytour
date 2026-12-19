@@ -1,0 +1,461 @@
+package io.github.cherycontrol.jetourble
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * 蓝牙数字钥匙总控：连接生命周期、钥匙材料下发、手动解锁/上锁（BLE 优先 + 云控兜底）、
+ * 无感状态机（走近自动解锁 / 远离自动上锁）、日志环形缓冲。UI 只需轮询/订阅本对象。
+ */
+object KeyManager {
+    interface Observer { fun onKeyChanged() }
+
+    @Volatile var state: String = "IDLE"; private set
+    @Volatile var detail: String = ""; private set
+    @Volatile var rssi: Int = 0; private set
+    @Volatile var avg: Double = 0.0; private set
+    @Volatile var zone: Int = 0; private set
+    @Volatile var pepsSent: Int = 0; private set
+    @Volatile var lastCommand: String = ""; private set
+    @Volatile var cloudBusy: Boolean = false; private set
+    @Volatile var autoLockState: String = "unknown"; private set      // unknown / unlocked / locked
+    @Volatile var driveMode: Boolean = false; private set             // 解锁后驾驶窗口：O 位置包固定报启动区
+    @Volatile var serviceRunning: Boolean = false; private set
+    @Volatile var busy: Boolean = false; private set                  // 正在执行解锁/上锁
+
+    private val logs = ArrayDeque<String>()
+    private val logLock = Any()
+    private val fmt = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
+
+    private var app: Context? = null
+    private var cfg: BleConfig? = null
+    private var secure: SecurePrefs? = null
+    private val main = Handler(Looper.getMainLooper())
+    private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "jetour-key-io").apply { isDaemon = true } }
+    private var client: JetourBleClient? = null
+    @Volatile private var keepAlive = false
+    private var reconnectAttempts = 0
+    private val reconnectPending = AtomicBoolean(false)
+    @Volatile private var preferLowPower = false   // 远距待机后直接进低功耗等待，不再连续扫描
+    private var farSince = 0L                        // 已锁车 + RSSI 持续远距的起始时间
+    @Volatile private var linkGen = 0
+    private var lastAutoAt = 0L
+    private var autoNear = false
+    private var nearStreak = 0
+    private var farStreak = 0
+    private val observers = CopyOnWriteArrayList<Observer>()
+
+    // ======================= 初始化 / 配置 =======================
+
+    fun init(context: Context) {
+        if (app != null) return
+        val c = context.applicationContext
+        app = c
+        cfg = BleConfig(c)
+        cfg!!.migrate()
+        secure = SecurePrefs(c)
+    }
+
+    fun config(): BleConfig {
+        init(app ?: error("KeyManager 未初始化"))
+        return cfg!!
+    }
+
+    fun hasMaterial(): Boolean = secure?.material() != null
+
+    fun clearMaterial() {
+        init(app ?: return)
+        secure!!.clearMaterial()
+        addLog("已清除本机钥匙材料")
+        notifyObservers()
+    }
+
+    fun materialInfo(): String {
+        val ex = secure?.material() ?: return "未获取"
+        val name = scanPrefix(ex).ifBlank { "未设置" }
+        val mac = scanMac(ex).ifBlank { "未设置" }
+        // 不回显密钥内容，只显示 VIN 尾号与扫描匹配信息。
+        return "VIN=…${ex.material.vin.takeLast(6)} · 蓝牙名 $name · MAC $mac"
+    }
+
+    /** 广播名前缀：设置项优先（原样作前缀）；否则取材料 bleName 的前 3 位（兼容旧材料格式）。 */
+    private fun scanPrefix(ex: SecurePrefs.KeyMaterialEx): String {
+        val override = cfg?.bleName?.trim().orEmpty()
+        if (override.isNotEmpty()) return override
+        val name = ex.bleName.trim()
+        return if (name.length > 3) name.take(3) else name
+    }
+
+    /** 车机 MAC：设置项优先，其次材料 bleMac。 */
+    private fun scanMac(ex: SecurePrefs.KeyMaterialEx): String =
+        cfg?.bleMac?.trim().orEmpty().ifBlank { ex.bleMac.trim() }
+
+    fun addObserver(o: Observer) { observers.addIfAbsent(o) }
+    fun removeObserver(o: Observer) { observers.remove(o) }
+
+    private fun notifyObservers() {
+        if (Looper.myLooper() == Looper.getMainLooper()) observers.forEach { it.onKeyChanged() }
+        else main.post { observers.forEach { it.onKeyChanged() } }
+    }
+
+    fun addLog(line: String) {
+        val ts = fmt.format(Date())
+        synchronized(logLock) {
+            logs.addLast("$ts  $line")
+            while (logs.size > 500) logs.removeFirst()
+        }
+    }
+
+    fun logs(): List<String> = synchronized(logLock) { logs.toList() }
+    fun clearLogs() { synchronized(logLock) { logs.clear() }; notifyObservers() }
+
+    private fun setState(s: String, d: String) {
+        state = s; detail = d; notifyObservers()
+    }
+
+    // ======================= 钥匙材料（服务端 /vk） =======================
+
+    fun fetchMaterial(cb: ((Boolean, String) -> Unit)? = null) {
+        init(app ?: return)
+        val c = cfg!!
+        val srv = c.serverUrl
+        if (srv.isEmpty()) {
+            addLog("⚠ 请先在「设置」里填写服务端地址"); notifyObservers(); cb?.invoke(false, "未配置服务端地址"); return
+        }
+        addLog("☁ 获取钥匙材料：$srv/vk")
+        io.execute {
+            val r = CloudClient(srv, c.token).fetchMaterial(c.vin)
+            val ok = r.optBoolean("ok", false)
+            if (ok && r.optString("vckKey").length == 64 && r.optString("eDF").length == 64) {
+                secure!!.saveMaterial(r)
+                addLog("✅ 钥匙材料已保存（keyId=${r.optString("keyId")}，加密存本机）")
+                main.post { notifyObservers(); cb?.invoke(true, "已获取") }
+            } else {
+                val msg = r.optString("error").ifEmpty { r.optString("message").ifEmpty { "获取失败" } }
+                addLog("✗ 钥匙材料获取失败：$msg")
+                main.post { notifyObservers(); cb?.invoke(false, msg) }
+            }
+        }
+    }
+
+    // ======================= 驾驶窗口（启动区） =======================
+
+    /** 解锁成功 → 驾驶窗口开（车机看到启动区，允许启动）；上锁成功/断开 → 关闭恢复 RSSI 分档。 */
+    private fun applyDriveMode(on: Boolean, reason: String) {
+        if (driveMode == on) return
+        driveMode = on
+        if (state == "READY") client?.setDriveMode(on, reason)
+        notifyObservers()
+    }
+
+    // ======================= 连接生命周期 =======================
+
+    fun startLink(authOnly: Boolean = false) {
+        init(app ?: return)
+        val ex = secure!!.material()
+        if (ex == null) {
+            state = "NO_MATERIAL"; detail = "缺少钥匙材料"; addLog("⚠ 缺少钥匙材料：请先在设置里导入本车钥匙材料或配置自建后端"); notifyObservers(); return
+        }
+        if (scanPrefix(ex).isEmpty() && scanMac(ex).isEmpty()) {
+            state = "NO_MATERIAL"; detail = "缺少车机蓝牙名或 MAC"
+            addLog("⚠ 缺少车机蓝牙名称/MAC：请在设置里填写车机蓝牙广播名（或导入含 bleName/bleMac 的材料），避免误连其他设备")
+            notifyObservers(); return
+        }
+        keepAlive = true
+        reconnectAttempts = 0
+        reconnectPending.set(false)
+        preferLowPower = false
+        farSince = 0L
+        autoLockState = "unknown"; autoNear = false; nearStreak = 0; farStreak = 0
+        driveMode = false
+        launch(ex, authOnly)
+    }
+
+    private fun launch(ex: SecurePrefs.KeyMaterialEx, authOnly: Boolean, lowPower: Boolean = false) {
+        val c = app ?: return
+        val old = client
+        client = null
+        try { old?.release() } catch (_: Throwable) {}
+        reconnectPending.set(false)
+        linkGen++
+        val myGen = linkGen
+        val prefix = scanPrefix(ex)
+        val mac = scanMac(ex)
+        var self: JetourBleClient? = null
+        val l = object : JetourBleClient.Listener {
+            private fun alive(): Boolean = self != null && client === self && myGen == linkGen
+            override fun onState(s: JetourBleClient.State, d: String) {
+                if (!alive()) return
+                state = s.name
+                detail = d
+                if (s == JetourBleClient.State.READY) {
+                    reconnectAttempts = 0; reconnectPending.set(false)
+                    preferLowPower = false; farSince = 0L
+                }
+                if (s == JetourBleClient.State.DISCONNECTED || s == JetourBleClient.State.ERROR) {
+                    rssi = 0; avg = 0.0; zone = 0
+                    driveMode = false
+                    farSince = 0L
+                    if (s == JetourBleClient.State.DISCONNECTED) onLinkLost()
+                    if (keepAlive) scheduleReconnect(myGen)
+                }
+                notifyObservers()
+            }
+            override fun onLog(line: String) { if (alive()) addLog(line) }
+            override fun onRssi(r: Int, a: Double, z: Int, sent: Boolean, peps: Int) {
+                if (!alive()) return
+                rssi = r; avg = a; zone = z; pepsSent = peps
+                if (sent) { autoCheck(); farIdleCheck() }
+            }
+        }
+        val cl = JetourBleClient(c, ex.material, mac, prefix, l)
+        self = cl
+        cl.setAuthOnly(authOnly)
+        cl.setLowPowerMode(lowPower)
+        client = cl
+        addLog(if (lowPower) "低功耗待机：挂起系统自动重连 + 周期扫描（靠近自动连上，不再连续扫描）"
+        else "开始扫描广播名 ${prefix.ifEmpty { mac }}…（VIN=…${ex.material.vin.takeLast(6)}）")
+        cl.start()
+    }
+
+    fun disconnect() {
+        keepAlive = false
+        reconnectPending.set(false)
+        preferLowPower = false
+        farSince = 0L
+        linkGen++
+        autoLockState = "unknown"; autoNear = false; nearStreak = 0; farStreak = 0
+        driveMode = false
+        val cl = client
+        client = null
+        try { cl?.disconnect(); cl?.release() } catch (_: Throwable) {}
+        rssi = 0; avg = 0.0; zone = 0; pepsSent = 0
+        setState("IDLE", "已断开")
+    }
+
+    fun commandUnlock(cb: ((Boolean, String) -> Unit)? = null) = doCommand("解锁", 1, 1, 1, "unlock", cb)
+    fun commandLock(cb: ((Boolean, String) -> Unit)? = null) = doCommand("上锁", 2, 2, 2, "lock", cb)
+
+    private fun doCommand(
+        name: String, cmd1: Int, cmd2: Int, receiptCmd: Int, kind: String,
+        cb: ((Boolean, String) -> Unit)?
+    ) {
+        if (busy) { cb?.invoke(false, "正在执行其他命令"); return }
+        busy = true
+        lastCommand = "$name：发送中…"
+        notifyObservers()
+        val done: (Boolean, String) -> Unit = { ok, msg ->
+            busy = false
+            lastCommand = "$name：${if (ok) "成功" else "失败"}（$msg）"
+            if (ok) {
+                autoLockState = if (kind == "unlock") "unlocked" else "locked"
+                if (kind == "lock") autoNear = false
+                lastAutoAt = System.currentTimeMillis()
+                applyDriveMode(kind == "unlock", "${name}成功")
+            }
+            notifyObservers()
+            cb?.invoke(ok, msg)
+        }
+        val cl = client
+        if (cl == null || state != "READY") {
+            addLog("$name：BLE 未就绪（$state）→ 云控兜底")
+            cloudAction(kind, name) { ok, msg -> done(ok, "云控 $msg") }
+            return
+        }
+        cl.command(name, cmd1, cmd2, receiptCmd) { ok, msg ->
+            if (ok) {
+                addLog("🎉 ${name}成功（$msg）")
+                done(true, msg)
+            } else {
+                addLog("⚠ BLE ${name}失败：$msg")
+                if (cfg?.serverUrl?.isNotEmpty() == true) {
+                    addLog("$name：BLE 失败 → 云控兜底")
+                    cloudAction(kind, name) { cok, cmsg -> done(cok, if (cok) "云控 $cmsg" else "BLE $msg；云控 $cmsg") }
+                } else {
+                    done(false, msg)
+                }
+            }
+        }
+    }
+
+    // ======================= 云控兜底 =======================
+
+    fun cloudAction(kind: String, name: String, done: (Boolean, String) -> Unit) {
+        val c = cfg ?: return
+        val srv = c.serverUrl
+        if (srv.isEmpty()) { addLog("云控不可用：未配置服务端地址"); done(false, "未配置服务端地址"); return }
+        if (cloudBusy) { addLog("云控已有请求进行中"); done(false, "云控忙"); return }
+        cloudBusy = true
+        addLog("☁ 云控$name → $srv/${if (kind == "unlock") "u" else "l"}")
+        notifyObservers()
+        io.execute {
+            val r = CloudClient(srv, c.token).let { if (kind == "unlock") it.unlock() else it.lock() }
+            val ok = CloudClient.receiptOk(r)
+            val text = CloudClient.describe(r)
+            cloudBusy = false
+            addLog("☁ 云控$name：${if (ok) "成功" else "未确认"}（$text）")
+            main.post {
+                if (ok) {
+                    autoLockState = if (kind == "unlock") "unlocked" else "locked"
+                    if (kind == "lock") autoNear = false
+                    applyDriveMode(kind == "unlock", "云控${name} 成功")
+                }
+                lastCommand = "云控$name：${if (ok) "成功" else "失败"}（$text）"
+                notifyObservers()
+                done(ok, text)
+            }
+        }
+    }
+
+    fun cloudCall(label: String, call: (CloudClient) -> JSONObject, done: (Boolean, JSONObject) -> Unit) {
+        val c = cfg ?: return
+        val srv = c.serverUrl
+        if (srv.isEmpty()) { done(false, JSONObject().put("error", "未配置服务端地址")); return }
+        if (cloudBusy) { done(false, JSONObject().put("error", "云控忙")); return }
+        cloudBusy = true
+        notifyObservers()
+        io.execute {
+            val r = call(CloudClient(srv, c.token))
+            cloudBusy = false
+            val ok = r.optBoolean("ok", false)
+            addLog("☁ $label：${if (ok) "成功" else "失败"}（" + CloudClient.describe(r) + "）")
+            main.post { notifyObservers(); done(ok, r) }
+        }
+    }
+
+    // ======================= 自动重连 =======================
+
+    /**
+     * 自动重连：永不放弃。
+     * 前 [PowerPolicy.FAST_RETRIES] 次快速扫描（覆盖走动/干扰造成的短时断开）；
+     * 之后转入低功耗待机（系统 autoConnect + 过滤后的低频窗口扫描），连上后自动恢复官方 PEPS 节奏。
+     * 远距待机（已锁车且长时间 RSSI 很低）触发的断开直接进低功耗待机，不再做连续扫描。
+     */
+    private fun scheduleReconnect(gen: Int) {
+        if (!keepAlive || gen != linkGen) return
+        if (!reconnectPending.compareAndSet(false, true)) return
+        reconnectAttempts++
+        val attempt = reconnectAttempts
+        val lowPower = PowerPolicy.lowPower(attempt, preferLowPower)
+        val delay = PowerPolicy.firstDelayMs(attempt, lowPower)
+        if (lowPower) {
+            addLog("转入低功耗重连（第 $attempt 次）：系统自动重连 + 周期扫描，${"%.1f".format(delay / 1000.0)} 秒后启动")
+        } else {
+            addLog("${delay / 1000} 秒后快速重连（第 $attempt 次）")
+        }
+        main.postDelayed({
+            reconnectPending.set(false)
+            if (gen != linkGen || !keepAlive) return@postDelayed
+            if (state == "DISCONNECTED" || state == "ERROR") {
+                val ex = secure?.material() ?: return@postDelayed
+                launch(ex, authOnly = false, lowPower = lowPower)
+            }
+        }, delay)
+    }
+
+    /** 蓝牙断开时的自动上锁兜底：此前由无感解锁 → 尝试云控上锁。 */
+    private fun onLinkLost() {
+        val c = cfg ?: return
+        if (!c.autoEnabled || !c.autoLock) return
+        if (autoLockState != "unlocked") return
+        main.postDelayed({
+            if (autoLockState == "unlocked" && state != "READY" && !busy) {
+                addLog("自动：蓝牙已断开且此前为解锁状态 → 云控兜底上锁")
+                cloudAction("lock", "上锁") { ok, _ -> if (ok) { autoLockState = "locked"; notifyObservers() } }
+            }
+        }, 10000)
+    }
+
+    // ======================= 无感（走近解锁 / 远离上锁） =======================
+
+    private fun autoCheck() {
+        val c = cfg ?: return
+        if (!c.autoEnabled || state != "READY" || busy) return
+        if (avg == 0.0 || zone <= 0) return
+        val canUnlock = c.autoUnlock && !autoNear && autoLockState != "unlocked"
+        val canLock = c.autoLock && autoNear && autoLockState == "unlocked"
+        val gate = AutoGate.next(nearStreak, farStreak, avg, c.nearRssi, c.farRssi, canUnlock, canLock)
+        nearStreak = gate.nearStreak; farStreak = gate.farStreak
+        if (gate.action == null) return
+        val now = System.currentTimeMillis()
+        if (now - lastAutoAt < c.autoCooldownSec * 1000L) return
+        if (gate.action == "unlock") {
+            autoNear = true
+            lastAutoAt = now
+            addLog("自动：RSSI 均值 ${"%.1f".format(avg)} ≥ ${c.nearRssi} 连续 ${AutoGate.CONFIRM_SAMPLES} 次 → 判定走近，自动解锁")
+            doCommand("自动解锁", 1, 1, 1, "unlock") { ok, _ ->
+                if (!ok) { autoNear = false; nearStreak = 0; addLog("自动解锁未成功，已复位走近状态待重试") }
+            }
+        } else {
+            lastAutoAt = now
+            addLog("自动：RSSI 均值 ${"%.1f".format(avg)} ≤ ${c.farRssi} 连续 ${AutoGate.CONFIRM_SAMPLES} 次 → 判定远离，自动上锁")
+            doCommand("自动上锁", 2, 2, 2, "lock") { ok, _ ->
+                if (ok) { autoNear = false; farStreak = 0 }
+                else { farStreak = 0; addLog("自动上锁未成功，保持解锁状态稍后重试") }
+            }
+        }
+    }
+
+    // ======================= 远距待机（省电） =======================
+
+    /**
+     * 已锁车且 RSSI 均值持续处于远区（≤ -82，持续 90 秒）→ 主动断开 GATT：
+     * 释放 BLE 连接、100ms 采样与 CPU 唤醒锁，交给低功耗待机（autoConnect + 周期扫描）。
+     * 走近车时自动重连后恢复原有 RSSI 分档与无感阈值，不改变解锁/上锁行为。
+     */
+    private fun farIdleCheck() {
+        if (state != "READY") { farSince = 0L; return }
+        if (autoLockState == "unlocked") { farSince = 0L; return }
+        val a = avg
+        val now = System.currentTimeMillis()
+        if (a <= PowerPolicy.FAR_SLEEP_RSSI && a > -120.0) {
+            if (farSince == 0L) farSince = now
+            if (PowerPolicy.shouldSleepFar(a, true, now - farSince)) {
+                farSince = 0L
+                preferLowPower = true
+                addLog("📴 远距待机：车已锁且 RSSI 均值 ${"%.1f".format(a)} 持续 ${PowerPolicy.FAR_SLEEP_HOLD_MS / 1000} 秒 ≤ ${PowerPolicy.FAR_SLEEP_RSSI.toInt()} → 断开蓝牙释放连接，转低功耗等待（走近自动重连）")
+                try { client?.disconnect() } catch (_: Throwable) {}
+            }
+        } else if (a > PowerPolicy.FAR_SLEEP_RSSI + 4.0) {
+            farSince = 0L
+        }
+    }
+
+    // ======================= 服务状态 =======================
+
+    fun setServiceRunning(running: Boolean) {
+        serviceRunning = running
+        notifyObservers()
+    }
+
+    fun zoneName(z: Int): String = when (z) {
+        VckProto.ZONE_LOCK_OR_START_PE -> "1 · PE 解锁区"
+        VckProto.ZONE_START_PS -> "2 · PS 启动区"
+        VckProto.ZONE_PSPE -> "3 · PSPE 解锁+启动区"
+        VckProto.ZONE_FAR -> "4 · 远区"
+        else -> "—"
+    }
+
+    fun stateText(): String = when (state) {
+        "IDLE" -> "未连接"
+        "WAITING" -> "低功耗待机中"
+        "SCANNING" -> "扫描中…"
+        "CONNECTING" -> "连接中…"
+        "DISCOVERING" -> "发现服务…"
+        "HANDSHAKING" -> "认证握手…"
+        "READY" -> "已连接 · 会话就绪"
+        "AUTH_ONLY" -> "已连接 · 只认证"
+        "DISCONNECTED" -> "已断开"
+        "ERROR" -> "连接失败"
+        "NO_MATERIAL" -> "缺少钥匙材料"
+        else -> state
+    }
+}

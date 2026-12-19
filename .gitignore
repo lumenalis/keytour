@@ -1,0 +1,45 @@
+# 本地 SDK / 工具链配置（不要提交）
+android/local.properties
+local.properties
+*.properties.bak
+
+# 签名与密钥（绝对不要提交）
+*.keystore
+*.jks
+*.p12
+*.pfx
+signing.properties
+maps.properties
+*.pem
+*.key
+.env
+.env.*
+
+# 真实车辆测试向量（可能含钥匙材料，禁止入库）
+vck_vectors.json
+android/jetour-ble/src/test/resources/vck_vectors.json
+
+# 构建产物
+**/build/
+android/.gradle/
+android/.kotlin/
+android/captures/
+.gradle/
+.idea/
+*.iml
+*.apk
+*.aab
+*.ap_*
+*.apk.sha1
+*.dex
+*.class
+
+# 日志 / 临时文件 / 个人资料
+*.log
+*.hprof
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db
+deliver/
+交付/

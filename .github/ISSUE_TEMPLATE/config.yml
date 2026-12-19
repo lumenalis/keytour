@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 安全问题 / 敏感信息泄露（私下报告）
+    url: https://github.com/lumenalis/shanxing-key/blob/main/SECURITY.md
+    about: 请勿在公开 Issue 中披露漏洞细节、密钥或个人车辆信息。
+  - name: 使用说明与常见问题
+    url: https://github.com/lumenalis/shanxing-key/blob/main/README.md
+    about: 先阅读 README、DISCLAIMER 与 docs/ 下的文档。

@@ -1,0 +1,83 @@
+# 开源发布清单（Open Source Checklist）
+
+本清单记录「山行钥匙」从私有自用版整理为公开仓库时执行的每一步，供维护者复查，也可供其他想开源类似项目的人参考。
+
+## A. 代码与素材去个人信息
+
+- [x] **车辆身份**：删除按 VIN 特判的逻辑（`JetourDisplayName` 中不再有固定 VIN）、删除所有真实 VIN；
+- [x] **钥匙材料 / 抓包**：删除 `vck_vectors.json` 及测试中的固定 VIN；`VckProtoTest` 的向量用例缺少文件时自动跳过；
+- [x] **车图素材**：删除作者实车照片 `studio_t2.png`，统一使用上游 MIT 开源车辆矢量图；
+- [x] **本机配置**：删除 `android/local.properties`、`gradle.properties` 中的本机 JDK 与代理配置、`android/.gradle`、`android/.kotlin`、所有 `build/` 目录；
+- [x] **示例地址与文案**：内网地址示例改为 `http://你的后端地址:8899`；删除「自研 / 山海车控」等个人版本字样；
+- [x] **上游作者个人信息**：删除赞助页、收款人姓名、抖音主页、QQ 群、作者实测库页面与相关单测（`AuthorSupport` / `AuthorSponsorActivity` / `SupporterBoardActivity` / `SupporterFeed` / `SponsorImageProvider` / `VehicleReportsActivity`）；
+- [x] **第三方后端依赖**：删除应用内在线更新（上游作者的部署域名）与工程模式密码在线计算（上游接入的第三方计算服务，会把 VIN 发给第三方），并将 `AppUpdateProtocol.digest` 提取为本地工具 `Hashing.sha256Hex`；
+- [x] **标识符**：布局格式标识由上游域名前缀改为 `com.shanxing.carkey.home-layout`；包名改为 `com.shanxing.carkey`；应用名「山行钥匙」；原创矢量图标；
+- [x] **权限精简**：移除已不用的 `REQUEST_INSTALL_PACKAGES` 与 QQ 群跳转 `queries`；
+- [x] **品牌声明**：仅在兼容说明与必要文案中保留「捷途」；删除一切官方素材与「官方合作」暗示。
+
+## B. 通用化改造
+
+- [x] 所有账号、车辆、车控密码、钥匙材料由使用者在运行期自行登录/导入；
+- [x] 钥匙材料支持「已派生材料」与「离线原始字段本地派生」两种导入格式，校验错误不回声密钥；
+- [x] 车机蓝牙名/前缀、MAC、近/远阈值、冷却时间、纯电满电续航基准均可在「钥匙与高级设置」中配置；
+- [x] 自建后端地址与令牌留空即纯蓝牙模式；
+- [x] 移除其他品牌车辆服务入口文案，固定捷途车控；
+- [x] 移除在线更新，改为提示前往项目仓库获取新版本。
+
+## C. 法律与合规文件
+
+- [x] `LICENSE`：MIT，保留上游版权行与本项目版权行；
+- [x] `THIRD_PARTY_NOTICES.txt`（并拷贝到 APK assets）：上游项目、高德瓦片/Web 条款、Font Awesome、Material 图标、AndroidX、商标声明；
+- [x] `DISCLAIMER.md`：非官方、无关联声明、合法使用边界、禁止用途、风险自担；
+- [x] `SECURITY.md`：漏洞与敏感信息私下报告渠道、支持范围；
+- [x] `CONTRIBUTING.md`：禁止提交真实敏感数据、DCO/许可约定、代码风格；
+- [x] `CHANGELOG.md`、`README.md`（含「它不包含什么」与使用步骤）、`docs/ARCHITECTURE.md`、`docs/BUILD.md`、`docs/PRIVACY.md`、`docs/KEY_MATERIAL.md`、本清单；
+- [x] 明确不提供任何提取工具/绕过工具，不内置任何默认后端或共享密钥。
+
+## D. 隐私与安全检查
+
+- [x] `.gitignore` 忽略 `local.properties`、`*.jks / *.p12 / *.keystore`、`signing.properties`、`vck_vectors.json`、`build/`、`.apk` 等；
+- [x] `tools/privacy_scan.py` 自动扫描（VIN、手机号、GitHub token、内网/Tailscale 地址、长十六进制串、抓包文件、签名文件等）；
+- [x] 人工 grep：`真实VIN片段`、`192.168`、`ts.net`、`100.`、上游在线更新/计算服务的域名、`douyin`、`q10283245` 的个人主页/群号、`gho_` / `github_pat_`；
+- [x] 检查 APK 内容（`unzip -l` / 解包后扫描 assets、resources、dex 字符串），确认不含真实 VIN、手机号、token、材料、后端地址；
+- [x] 单元测试全部通过（`app` 229 项 + `jetour-ble` 18 项，6 项向量用例按设计跳过）；
+- [x] 使用全新 git 历史（`git init -b main`），不携带自用版任何旧提交。
+
+## E. GitHub 发布
+
+```bash
+# 1. 在已清理的目录初始化全新仓库
+git init -b main
+git add -A
+git status                      # 确认无 local.properties / build / apk / vck_vectors.json
+python tools/privacy_scan.py    # 必须返回 0
+git commit -m "chore: initial public release of Shanxing Key 0.1.0"
+
+# 2. 创建公开仓库并推送（也可用 GitHub 网页或 API）
+#    仓库名建议 shanxing-key，description 与 topics 见下
+git remote add origin https://github.com/<owner>/shanxing-key.git
+git push -u origin main
+```
+
+- [x] 仓库可见性：Public；默认分支：`main`；
+- [x] About：中文简介 + topics（`jetour`、`android`、`ble`、`digital-key`、`car-control`、`kotlin`、`open-source`）；
+- [x] 创建 Release：tag `v0.1.0`，标题「山行钥匙 v0.1.0」，说明与 `CHANGELOG.md` 对应；
+- [x] 上传构建产物：`ShanxingKey-0.1.0-debug.apk`（附 `SHA256SUMS.txt`）；
+- [x] 推送后实测：仓库页面 HTTP 200、API 返回 `private=false`、Release 资产可下载、下载后校验 SHA-256 一致；
+- [ ] GitHub Actions（模板见 `docs/github-actions-android.yml`）：需在网页 Actions 手动启用或使用含 `workflow` 权限的令牌推送后，确认首次运行通过（单测 + Debug 构建 + 隐私扫描）；
+- [x] Issue 模板（bug / feature）与 PR 模板启用，模板中提醒「勿贴敏感信息」。
+
+## F. 后续路线（Roadmap）
+
+- [ ] **首次靠近延迟优化**（见 `docs/ARCHITECTURE.md` 第 6 节）：亮屏即触发窗口扫描、握手 `CONNECTION_PRIORITY_HIGH`、RSSI 均值预热、车旁降采样而非断开——均需实车验证；
+- [ ] 更多捷途车型/年款的兼容性反馈与适配（欢迎附脱敏后的日志与车型年款）；
+- [ ] 界面与文案打磨、无障碍支持；
+- [ ] 签名 Release 构建与可复现构建说明；
+- [ ] 持续运行 `privacy_scan.py`，每次发布前复查 `git log --stat` 与 APK 内容。
+
+## G. 紧急处理：发现敏感信息已公开
+
+1. 立即私下评估影响范围（是否含可用 token / 钥匙材料 / 后端凭据）；
+2. 对已泄露凭据：**先作废/轮换**（官方 App 改密码/使旧钥匙失效、撤销 GitHub token、更换自建后端令牌）；
+3. 再重写 git 历史（`git filter-repo`）并 force-push，同时删除对应 Release 资产；
+4. 若涉及个人隐私或他人权益，按平台规则与法律法规要求通知受影响方并留存处理记录。

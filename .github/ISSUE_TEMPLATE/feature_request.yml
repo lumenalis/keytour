@@ -1,0 +1,41 @@
+name: 功能建议 / Feature request
+description: 提出兼容性、体验或文档改进建议
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢建议！请勿在描述或附件中包含任何真实车辆信息、账号凭据、钥匙材料或后端地址。
+  - type: textarea
+    id: problem
+    attributes:
+      label: 想解决什么问题
+      description: 描述使用场景与当前的不便，而不是只写「希望支持 XX」
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 建议方案（可选）
+  - type: dropdown
+    id: area
+    attributes:
+      label: 涉及模块
+      options:
+        - 蓝牙连接 / 握手 / 响应速度
+        - 无感解锁 / 省电保活
+        - 车况 / 续航展示
+        - 桌面小组件
+        - 地图 / 行程
+        - 界面 / 主题 / 可配置项
+        - 文档 / 构建 / 其他
+    validations:
+      required: true
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: 确认
+      options:
+        - label: 内容中不包含任何真实车辆信息、账号凭据或钥匙材料
+          required: true

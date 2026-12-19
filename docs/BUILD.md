@@ -1,0 +1,104 @@
+# 构建指南
+
+## 1. 环境要求
+
+| 项目 | 版本 |
+|---|---|
+| JDK | 17（`JAVA_HOME` 指向 JDK 17） |
+| Android SDK Platform | 35 |
+| Android Build-Tools | 35.0.0 |
+| Gradle | 8.14（仓库自带 wrapper，自动从 `mirrors.cloud.tencent.com` 下载；如在海外可把 `android/gradle/wrapper/gradle-wrapper.properties` 的 `distributionUrl` 改为 `https\://services.gradle.org/distributions/gradle-8.14-bin.zip`） |
+| Kotlin | 由根 `build.gradle.kts` 插件版本决定（Android 插件配套） |
+| 系统 | Windows / macOS / Linux 均可 |
+
+> 仓库**不包含** `local.properties`、任何 keystore、签名密码或地图 Key。请按下面步骤在本机配置。
+
+## 2. 配置 SDK 路径（三选一）
+
+1. 设置环境变量 `ANDROID_HOME` 指向 Android SDK 目录；
+2. 在 `android/local.properties` 写入（已被 `.gitignore` 忽略）：
+
+   ```properties
+   sdk.dir=/path/to/Android/sdk
+   # Windows 示例：sdk.dir=D\:/AndroidDev/sdk
+   ```
+
+3. CI 中使用 GitHub Actions 时由 `android-actions/setup-android` 自动配置。
+
+## 3. 构建 Debug APK 并运行单元测试
+
+```bash
+cd android
+# Linux / macOS
+export JAVA_HOME=/path/to/jdk17
+./gradlew :jetour-ble:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug
+# Windows
+set JAVA_HOME=D:\AndroidDev\jdk17
+gradlew.bat :jetour-ble:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug
+```
+
+产物：`android/app/build/outputs/apk/debug/app-debug.apk`（包名 `com.shanxing.carkey`）。
+
+测试说明：
+
+- `app` 模块单测约 46 个套件 / 229 个用例，`jetour-ble` 约 3 个套件 / 18 个用例；
+- `VckProtoTest` 的 6 个协议向量用例需要自行提供 `android/jetour-ble/src/test/resources/vck_vectors.json`（真实车辆的协议向量，仓库故意不包含，也被 `.gitignore` 忽略）；缺失时这 6 个用例自动跳过，其余用例照常执行；
+- `androidTest` 为设备端集成测试，需要连接真机/模拟器，不属于默认构建流程。
+
+## 4. 可选配置（均可留空）
+
+### 4.1 行程轨迹地图的 Web JS Key（可选）
+
+车辆位置地图使用高德免 Key 栅格底图，**无需任何 Key**。只有「行程记录」中的轨迹地图需要你自己的高德 Web JS Key，以及可选的 `_AMapService` 代理地址。通过环境变量注入，**不要**写进仓库：
+
+```bash
+export CHERY_AMAP_WEB_KEY=你的高德WebJSKey
+export CHERY_AMAP_WEB_SERVICE_HOST=https://你的代理域名/_AMapService   # 可选，仅当使用 Web 服务代理时需要
+```
+
+或在本机 `~/.android/chery-control-release/maps.properties` 写：
+
+```properties
+amapWebKey=你的高德WebJSKey
+amapWebServiceHost=https://你的代理域名/_AMapService
+```
+
+未配置时行程轨迹页会提示缺少 Key，不影响其他功能。
+
+### 4.2 正式签名（发布版本可选）
+
+Debug APK 直接用 Android 调试签名，无需额外配置。若要构建 `assembleRelease`，需要自备 keystore 并创建本机签名配置文件（默认路径 `~/.android/chery-control-release/signing.properties`，或通过 Gradle 属性 `cherySigningProperties` / 环境变量 `CHERY_SIGNING_PROPERTIES` 指定）：
+
+```properties
+storeFile=/path/to/your-release.p12
+storePassword=******
+keyAlias=your-alias
+keyPassword=******
+```
+
+`.gitignore` 已忽略 `*.jks`、`*.p12`、`*.keystore`、`signing.properties`。**请勿把签名文件或密码提交到仓库。**
+
+### 4.3 自建云控后端（运行期配置，不参与构建）
+
+在 App 的「钥匙与高级设置」中填写服务地址与 API 令牌即可；留空为纯蓝牙模式。构建时无需配置。
+
+## 5. 常见问题
+
+| 现象 | 处理 |
+|---|---|
+| `SDK location not found` | 检查 `ANDROID_HOME` 或 `android/local.properties` 的 `sdk.dir` |
+| `Unsupported class file major version` | 确认 `JAVA_HOME` 与 Gradle 使用的都是 JDK 17 |
+| 下载依赖超时 | `settings.gradle.kts` 已同时配置阿里云镜像与官方仓库，可检查网络或代理设置（不要提交代理配置） |
+| `VckProtoTest` 只有部分用例执行 | 正常：缺少 `vck_vectors.json` 时 6 个向量用例自动跳过 |
+| 构建输出 `assertion "bc_ctl.arg_max >= LINE_MAX" failed` | 某些 Windows 环境 `xargs` 噪声，不影响构建结果（退出码 0） |
+
+## 6. CI
+
+CI 工作流模板位于 `docs/github-actions-android.yml`（因发布令牌不含 `workflow` 权限，未直接放入 `.github/workflows/`）。启用方法：在 GitHub 仓库网页 → Actions → 新建 workflow，粘贴该文件内容并提交；或给令牌授予 `workflow` 权限后将其移动到 `.github/workflows/android.yml`。模板在 push / PR 时执行：
+
+1. 安装 JDK 17 与 Android SDK 35；
+2. `./gradlew :jetour-ble:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug`；
+3. 运行 `python tools/privacy_scan.py` 做隐私扫描；
+4. 上传测试报告与 Debug APK 为构建产物（artifact）。
+
+CI 不持有任何密钥或签名材料。

@@ -1,0 +1,60 @@
+package io.github.cherycontrol
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+class WidgetDesignTest {
+ @Test fun templateRoundTripsPresentationWithoutAnyVehicleIdentity() {
+  val t=WidgetTemplate.presets("small").getValue("爱车状态")
+  val code=t.encode();assertEquals(t,WidgetTemplate.parse(code))
+  for(key in listOf("vin","account","token","revision","provider","temperature")) assertFalse(code.contains("\"$key\""))
+ }
+ @Test fun rejectsUnknownRoutingFieldsAndUnboundedInputs() {
+  val good=WidgetTemplate.presets("small").values.first().encode()
+  assertThrows(IllegalArgumentException::class.java) {WidgetTemplate.parse(good.replace("\"layout\"","\"vin\":\"other\",\"layout\""))}
+  assertThrows(IllegalArgumentException::class.java) {WidgetTemplate.parse("chery-widget-v1:"+"x".repeat(25000))}
+  assertThrows(IllegalArgumentException::class.java) {WidgetDesign.parse("""{"font":99}""")}
+  assertThrows(IllegalArgumentException::class.java) {WidgetDesign.parse("""{"theme":"remote-url"}""")}
+  assertThrows(IllegalArgumentException::class.java) {WidgetDesign.parse("""{"metrics":["range","range"]}""")}
+  assertThrows(IllegalArgumentException::class.java) {WidgetDesign.parse("""{"metrics":["secret"]}""")}
+ }
+ @Test fun avoidsCrushingButtonsAndDetectsExcessContent() {
+  val large=WidgetDesign(font=14,columns=4,buttonSize="large",metrics=listOf("range","oil","battery"),stickerPosition="above")
+  val small=large.plan("small",4,160,160)
+  assertTrue(small.columns<=2);assertTrue(small.adjusted);assertFalse(small.fits)
+  val normal=WidgetDesign.defaults("small").plan("small",4,170,220)
+  assertTrue(normal.fits);assertEquals(2,normal.columns)
+  assertTrue(WidgetDesign.defaults("full").plan("full",6,350,300).fits)
+ }
+ @Test fun oldRecordKeepsEmptyDesignAndPeerKeepsIndependentDesign() {
+  val old=WidgetRecord(1,"r","t","LVTDEMA1234567890","爱车","account")
+  val json=JSONObject(old.json()).apply {remove("design")}
+  assertEquals("",WidgetRecord.parse(json.toString()).designCode)
+  val design=WidgetDesign(theme="blue",metrics=listOf("air")).json().toString()
+  val peer=old.copy(id=2,designCode=design,backgroundOpacity=30)
+  val result=WidgetStateSync.sibling(peer,old.copy(feedback="success"))!!
+  assertEquals(design,result.designCode);assertEquals(30,result.backgroundOpacity)
+ }
+ @Test fun unknownAndInvalidMetricsStayUnknownInsteadOfGuessingState() {
+  assertEquals("车锁未知",WidgetDesign.metric("lock",JSONObject()))
+  assertEquals("续航 — km",WidgetDesign.metric("range",JSONObject().put("mileageSurplus",-1)))
+  assertEquals("空调关闭",WidgetDesign.metric("air",JSONObject().put("airState","1")))
+ }
+ @Test fun everyPresetContainsValidBoundedPresentation() {
+  for(style in listOf("small","wide","full")) for(t in WidgetTemplate.presets(style).values) assertEquals(t,t.validate())
+ }
+ @Test fun customColorSurvivesTemplatesAndOldPresetsRetainTheirColors() {
+  val custom=WidgetTemplate.presets("small").getValue("爱车状态").copy(design=WidgetDesign(backgroundColor="#B456CF"),opacity=35)
+  val restored=WidgetTemplate.parse(custom.encode());assertEquals(custom,restored);assertEquals(0xffb456cf.toInt(),restored.design.backgroundRGB());assertEquals(35,restored.opacity)
+  val old=WidgetDesign.parse("""{"theme":"blue"}""");assertEquals("",old.backgroundColor);assertEquals(WidgetDesign.colors.getValue("blue"),old.backgroundRGB())
+ }
+ @Test fun rejectsColorsThatCouldInjectAlphaNamesOrExternalContent() {
+  for(color in listOf("red","#FFF","#80FFFFFF","#12GG56","url(http://example.com)","123456")) assertThrows(IllegalArgumentException::class.java) {WidgetDesign.parse(JSONObject().put("backgroundColor",color).toString())}
+  assertEquals("#AABBCC",WidgetDesign.parse("""{"backgroundColor":"#aabbcc"}""").backgroundColor)
+ }
+ @Test fun lightColorsGetDarkTextAndSyncPreservesIndividualPalette() {
+  assertTrue(WidgetDesign(backgroundColor="#FFFFFF").lightBackground());assertFalse(WidgetDesign(backgroundColor="#102030").lightBackground())
+  val source=WidgetRecord(1,"r","t","LVTDEMA1234567890","爱车","a",designCode=WidgetDesign(backgroundColor="#B456CF").json().toString())
+  val other=source.copy(id=2,designCode=WidgetDesign(backgroundColor="#FFEEDD").json().toString())
+  assertEquals(other.designCode,WidgetStateSync.sibling(other,source)!!.designCode)
+ }
+}

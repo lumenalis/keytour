@@ -1,0 +1,49 @@
+THIRD-PARTY NOTICES / 第三方组件与商标声明
+========================================
+
+1. Upstream project
+-------------------
+This project is a derivative of "zhilian-car-control / 智联车控" (Android client,
+vehicle SDK and UI assets), licensed under the MIT License,
+Copyright (c) 2026 q10283245 and contributors.
+Original repository: https://github.com/q10283245/zhilian-car-control
+Retained parts: Android UI framework and assets (car illustration, icon assets),
+the `sdk/chery-vehicle-sdk` module and the vehicle-service framework.
+Removed parts: iOS / HarmonyOS / watch projects, the legacy Ingeek BLE module,
+upstream release notes and documentation, and author-specific data.
+
+2. Map tiles / 地图底图
+-----------------------
+The vehicle map page loads public raster tiles directly from AMap (高德地图) over HTTPS:
+  https://wprd0{1-4}.is.autonavi.com/appmaptile?...
+Map data and tiles are © 高德地图 (Amap / AutoNavi) and are governed by their own terms
+of service and privacy policy, not by the MIT License of this project:
+  Terms:   https://www.amap.com/terms
+  Privacy: https://lbs.amap.com/pages/privacy/
+No AMap JavaScript SDK, Web API key, native SDK, or phone location permission is used.
+The optional trip-track map (if you configure your own Web JS API key) is loaded only
+after an explicit in-app consent prompt and remains subject to AMap's terms.
+Vehicle coordinates are converted WGS84 → GCJ-02 locally for display; they are not
+sent to the tile server.
+
+3. Fonts and icons / 字体与图标
+-------------------------------
+Font Awesome Free — icons; license: https://fontawesome.com/license/free
+  (CC BY 4.0, SIL OFL 1.1, MIT); see assets/FONT_AWESOME_LICENSE.txt
+Material Design Icons — license: Apache License 2.0;
+  see assets/MATERIAL_ICONS_LICENSE.txt
+App icon (山行钥匙 logo): original work created for this project, released under MIT.
+
+4. AndroidX / Jetpack
+---------------------
+Copyright (c) The Android Open Source Project, licensed under Apache License 2.0.
+
+5. Trademarks / 商标
+---------------------
+"捷途" (Jetour), "奇瑞" (Chery) and other vehicle model or brand names are trademarks
+of their respective owners. They are used in this project only in a descriptive,
+nominative sense to indicate compatibility with vehicles the user owns and to refer to
+account/vehicle data that the user themself logs into. This project is unofficial and
+is not affiliated with, endorsed by, or sponsored by any vehicle manufacturer or
+its affiliates. No manufacturer logo, official application artwork, or proprietary
+binary is distributed in this repository or in the released APK.

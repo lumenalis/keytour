@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src https://*.autonavi.com https://*.amap.com data:;">
+<style>
+html,body{width:100%;height:100%;margin:0;overflow:hidden;background:#e9edf0;font-family:sans-serif}
+#map{position:absolute;inset:0;overflow:hidden;background:#e9edf0;touch-action:none;user-select:none;-webkit-user-select:none}
+.tile{position:absolute;left:0;top:0;width:256px;height:256px;pointer-events:none;-webkit-user-drag:none;will-change:transform}
+.vehicle{position:absolute;left:0;top:0;width:38px;height:38px;margin:-19px 0 0 -19px;border:2px solid #6fd08c;border-radius:50%;background:#173a24;place-items:center;box-shadow:0 3px 10px rgba(0,0,0,.35);pointer-events:none;display:none;z-index:5}
+.vehicle svg{width:24px;height:24px;fill:#a9f0bd}
+.zoom{position:absolute;right:12px;bottom:12px;z-index:8;display:flex;flex-direction:column;gap:8px}
+.zoom button{width:40px;height:40px;border-radius:12px;border:0;background:rgba(23,35,31,.88);color:#eff8f2;font-size:22px;line-height:1;box-shadow:0 2px 6px rgba(0,0,0,.25)}
+#message{position:absolute;left:16px;right:16px;top:16px;z-index:10;background:rgba(23,35,31,.92);color:#eff8f2;font:14px/1.5 sans-serif;padding:12px;border-radius:10px;pointer-events:none}
+#scale{position:absolute;left:12px;bottom:12px;z-index:8;background:rgba(255,255,255,.86);color:#233;font:11px sans-serif;padding:3px 8px;border-radius:6px}
+</style></head>
+<body>
+<div id="map"><div id="tiles"></div><div id="marker" class="vehicle" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 5h14l2 6v8h-3v-2H6v2H3v-8zm1.4 2L5 11h14l-1.4-4zM6 12.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm12 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z"/></svg></div></div>
+<div id="message" role="status" hidden></div>
+<div class="zoom"><button id="zin" aria-label="放大">+</button><button id="zout" aria-label="缩小">−</button></div>
+<div id="scale"></div>
+<script>
+(function(){'use strict';
+var mapEl=document.getElementById('map'),tilesEl=document.getElementById('tiles'),markerEl=document.getElementById('marker'),messageEl=document.getElementById('message'),scaleEl=document.getElementById('scale');
+var state={ready:false,error:'',token:'',latitude:null,longitude:null};
+var point=null,view={lng:105.0,lat:35.0,zoom:4};
+var tileEls=new Map(),loadedTiles=0,failedTiles=0,frame=0;
+function fail(code){state.error=code;state.latitude=null;state.longitude=null;state.token='';point=null;markerEl.style.display='none';messageEl.hidden=false;messageEl.textContent='地图暂时无法加载，请检查网络后重试。';}
+function valid(p){return p&&Number.isFinite(p.latitude)&&Number.isFinite(p.longitude)&&Math.abs(p.latitude)<=90&&Math.abs(p.longitude)<=180&&(p.latitude!==0||p.longitude!==0)&&typeof p.token==='string'&&p.token.length<=80&&['UNKNOWN','GCJ02','WGS84','BD09'].indexOf(p.system)>=0;}
+/* ---- 坐标转换：车辆 GPS 原始坐标为 WGS84，高德底图瓦片为 GCJ-02（火星坐标） ---- */
+function outOfChina(lng,lat){return lng<72.004||lng>137.8347||lat<0.8293||lat>55.8271;}
+function tLat(x,y){var r=-100+2*x+3*y+0.2*y*y+0.1*x*y+0.2*Math.sqrt(Math.abs(x));r+=(20*Math.sin(6*x*Math.PI)+20*Math.sin(2*x*Math.PI))*2/3;r+=(20*Math.sin(y*Math.PI)+40*Math.sin(y/3*Math.PI))*2/3;r+=(160*Math.sin(y/12*Math.PI)+320*Math.sin(y*Math.PI/30))*2/3;return r;}
+function tLng(x,y){var r=300+x+2*y+0.1*x*x+0.1*x*y+0.1*Math.sqrt(Math.abs(x));r+=(20*Math.sin(6*x*Math.PI)+20*Math.sin(2*x*Math.PI))*2/3;r+=(20*Math.sin(x*Math.PI)+40*Math.sin(x/3*Math.PI))*2/3;r+=(150*Math.sin(x/12*Math.PI)+300*Math.sin(x/30*Math.PI))*2/3;return r;}
+function wgs2gcj(lng,lat){if(outOfChina(lng,lat))return {lng:lng,lat:lat};var a=6378245.0,ee=0.00669342162296594323;var radLat=lat/180*Math.PI;var magic=Math.sin(radLat);magic=1-ee*magic*magic;var sqrtMagic=Math.sqrt(magic);var dLat=tLat(lng-105,lat-35),dLng=tLng(lng-105,lat-35);dLat=(dLat*180)/((a*(1-ee))/(magic*sqrtMagic)*Math.PI);dLng=(dLng*180)/(a/sqrtMagic*Math.cos(radLat)*Math.PI);return {lng:lng+dLng,lat:lat+dLat};}
+function bd2gcj(lng,lat){var x=lng-0.0065,y=lat-0.006;var z=Math.sqrt(x*x+y*y)-0.00002*Math.sin(y*Math.PI*3000/180);var theta=Math.atan2(y,x)-0.000003*Math.cos(x*Math.PI*3000/180);return {lng:z*Math.cos(theta),lat:z*Math.sin(theta)};}
+/* ---- Web 墨卡托投影与瓦片渲染 ---- */
+function worldSize(){return 256*Math.pow(2,view.zoom);}
+function lngToPx(lng){return (lng+180)/360*worldSize();}
+function latToPx(lat){var s=Math.sin(lat*Math.PI/180);s=Math.max(-0.9999,Math.min(0.9999,s));return (0.5-Math.log((1+s)/(1-s))/(4*Math.PI))*worldSize();}
+function pxToLng(px){return px/worldSize()*360-180;}
+function pxToLat(py){var n=Math.PI-2*Math.PI*py/worldSize();return 180/Math.PI*Math.atan(0.5*(Math.exp(n)-Math.exp(-n)));}
+function render(){
+ frame=0;
+ var w=mapEl.clientWidth||window.innerWidth,h=mapEl.clientHeight||window.innerHeight;
+ if(!w||!h)return;
+ var z=view.zoom,n=Math.pow(2,z);
+ var cx=lngToPx(view.lng),cy=latToPx(view.lat);
+ var minX=Math.floor((cx-w/2)/256),maxX=Math.floor((cx+w/2)/256);
+ var minY=Math.floor((cy-h/2)/256),maxY=Math.floor((cy+h/2)/256);
+ var needed=new Set();
+ for(var tx=minX;tx<=maxX;tx++){
+  for(var ty=minY;ty<=maxY;ty++){
+   if(ty<0||ty>=n)continue;
+   var wx=((tx%n)+n)%n;var key=z+'/'+wx+'/'+ty;needed.add(key);
+   var el=tileEls.get(key);
+   if(!el){
+    el=document.createElement('img');el.className='tile';el.alt='';el.draggable=false;
+    el.src='https://wprd0'+(1+((wx+ty)%4))+'.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scl=1&style=7&x='+wx+'&y='+ty+'&z='+z;
+    el.onload=function(){loadedTiles++;};
+    el.onerror=function(){failedTiles++;if(loadedTiles===0&&failedTiles>=6&&!state.error)fail('map-load');};
+    tilesEl.appendChild(el);tileEls.set(key,el);
+   }
+   el.style.transform='translate('+(tx*256-(cx-w/2))+'px,'+(ty*256-(cy-h/2))+'px)';
+  }
+ }
+ tileEls.forEach(function(el,key){if(!needed.has(key)){if(el.parentNode)el.parentNode.removeChild(el);tileEls.delete(key);}});
+ if(point){
+  var px=lngToPx(point.lng)-cx+w/2,py=latToPx(point.lat)-cy+h/2;
+  markerEl.style.display='grid';
+  markerEl.style.transform='translate('+px+'px,'+py+'px)';
+ }else markerEl.style.display='none';
+ scaleEl.textContent='高德地图底图 · 缩放 '+z;
+}
+function schedule(){if(!frame)frame=requestAnimationFrame(render);}
+function setZoom(z){z=Math.max(3,Math.min(18,z));if(z===view.zoom)return;view.zoom=z;render();}
+document.getElementById('zin').addEventListener('click',function(){setZoom(view.zoom+1);});
+document.getElementById('zout').addEventListener('click',function(){setZoom(view.zoom-1);});
+var drag=null;
+mapEl.addEventListener('pointerdown',function(e){if(e.button!==undefined&&e.button!==0)return;drag={x:e.clientX,y:e.clientY,cx:lngToPx(view.lng),cy:latToPx(view.lat)};try{mapEl.setPointerCapture(e.pointerId);}catch(_){}});
+mapEl.addEventListener('pointermove',function(e){if(!drag)return;var nx=drag.cx-(e.clientX-drag.x),ny=drag.cy-(e.clientY-drag.y);view.lng=pxToLng(nx);view.lat=pxToLat(Math.max(0,Math.min(worldSize(),ny)));schedule();});
+mapEl.addEventListener('pointerup',function(){drag=null;});
+mapEl.addEventListener('pointercancel',function(){drag=null;});
+window.addEventListener('resize',schedule);
+function clear(){state.token='';state.latitude=null;state.longitude=null;point=null;markerEl.style.display='none';}
+function setPoint(p){
+ clear();
+ if(!valid(p)){fail('point');return;}
+ var lng=p.longitude,lat=p.latitude;
+ try{
+  if(p.system==='WGS84'){var g=wgs2gcj(lng,lat);lng=g.lng;lat=g.lat;}
+  else if(p.system==='BD09'){var b=bd2gcj(lng,lat);lng=b.lng;lat=b.lat;}
+ }catch(_){fail('conversion');return;}
+ if(!Number.isFinite(lng)||!Number.isFinite(lat)||Math.abs(lat)>90||Math.abs(lng)>180||(lat===0&&lng===0)){fail('conversion');return;}
+ state.error='';state.token=p.token;state.longitude=lng;state.latitude=lat;
+ point={lng:lng,lat:lat};view.lng=lng;view.lat=lat;view.zoom=15;
+ messageEl.hidden=true;render();
+}
+window.cheryMap=Object.freeze({
+ status:function(){return JSON.stringify(state);},
+ clear:clear,
+ setPoint:setPoint,
+ recenter:function(){if(point){view.lng=point.lng;view.lat=point.lat;render();}}
+});
+state.ready=true;
+render();
+setTimeout(schedule,120);
+window.addEventListener('pagehide',function(){tileEls.forEach(function(el){if(el.parentNode)el.parentNode.removeChild(el);});tileEls.clear();});
+})();
+</script></body></html>

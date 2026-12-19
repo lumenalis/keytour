@@ -1,0 +1,31 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="8dp" android:background="@drawable/widget_background">
+  <LinearLayout android:layout_width="match_parent" android:layout_height="24dp" android:gravity="center_vertical" android:baselineAligned="false">
+    <TextView android:id="@+id/widget_title" android:layout_width="0dp" android:layout_height="match_parent" android:text="我的爱车" android:textSize="12sp" android:textColor="#F1F7F3" android:fontFamily="sans-serif-medium" android:layout_weight="1" android:singleLine="true" android:ellipsize="end" android:gravity="center_vertical" android:includeFontPadding="false" />
+    <ImageView android:id="@+id/widget_refresh" android:layout_width="24dp" android:layout_height="match_parent" android:padding="3dp" android:src="@drawable/widget_ic_refresh" android:contentDescription="刷新车况" android:scaleType="centerInside" />
+  </LinearLayout>
+  <TextView android:id="@+id/widget_state" android:layout_width="wrap_content" android:layout_height="0dp" android:text="续航 — km" android:textSize="11sp" android:textColor="#A7B7AE" android:fontFamily="sans-serif-medium" android:singleLine="true" android:ellipsize="end" android:gravity="center_vertical" android:visibility="gone" />
+  <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal" android:baselineAligned="false" android:layout_marginTop="4dp">
+    <LinearLayout android:id="@+id/widget_LOCK" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent" android:layout_marginStart="0dp" android:orientation="horizontal" android:gravity="center" android:background="@drawable/widget_touch" android:contentDescription="车锁">
+      <ImageView android:layout_width="18dp" android:layout_height="18dp" android:src="@drawable/widget_ic_lock" android:importantForAccessibility="no" android:scaleType="centerInside" android:id="@+id/widget_icon_LOCK" />
+      <TextView android:id="@+id/widget_label_LOCK" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="车锁" android:textSize="10sp" android:textColor="#D9E9DF" android:fontFamily="sans-serif-medium" android:singleLine="true" android:layout_marginStart="4dp" android:includeFontPadding="false" android:maxLines="1" />
+    </LinearLayout>
+    <LinearLayout android:id="@+id/widget_ENGINE" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent" android:layout_marginStart="4dp" android:orientation="horizontal" android:gravity="center" android:background="@drawable/widget_touch" android:contentDescription="发动机">
+      <ImageView android:layout_width="18dp" android:layout_height="18dp" android:src="@drawable/widget_ic_power" android:importantForAccessibility="no" android:scaleType="centerInside" android:id="@+id/widget_icon_ENGINE" />
+      <TextView android:id="@+id/widget_label_ENGINE" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="发动机" android:textSize="10sp" android:textColor="#D9E9DF" android:fontFamily="sans-serif-medium" android:singleLine="true" android:layout_marginStart="4dp" android:includeFontPadding="false" android:maxLines="1" />
+    </LinearLayout>
+  </LinearLayout>
+  <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal" android:baselineAligned="false" android:layout_marginTop="4dp">
+    <LinearLayout android:id="@+id/widget_AIR" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent" android:layout_marginStart="0dp" android:orientation="horizontal" android:gravity="center" android:background="@drawable/widget_touch" android:contentDescription="空调">
+      <ImageView android:layout_width="18dp" android:layout_height="18dp" android:src="@drawable/widget_ic_fan" android:importantForAccessibility="no" android:scaleType="centerInside" android:id="@+id/widget_icon_AIR" />
+      <TextView android:id="@+id/widget_label_AIR" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="空调" android:textSize="10sp" android:textColor="#D9E9DF" android:fontFamily="sans-serif-medium" android:singleLine="true" android:layout_marginStart="4dp" android:includeFontPadding="false" android:maxLines="1" />
+    </LinearLayout>
+    <LinearLayout android:id="@+id/widget_FIND" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent" android:layout_marginStart="4dp" android:orientation="horizontal" android:gravity="center" android:background="@drawable/widget_touch" android:contentDescription="寻车">
+      <ImageView android:layout_width="18dp" android:layout_height="18dp" android:src="@drawable/widget_ic_find" android:importantForAccessibility="no" android:scaleType="centerInside" android:id="@+id/widget_icon_FIND" />
+      <TextView android:id="@+id/widget_label_FIND" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="寻车" android:textSize="10sp" android:textColor="#D9E9DF" android:fontFamily="sans-serif-medium" android:singleLine="true" android:layout_marginStart="4dp" android:includeFontPadding="false" android:maxLines="1" />
+    </LinearLayout>
+  </LinearLayout>
+  <LinearLayout android:layout_width="match_parent" android:layout_height="24dp" android:gravity="center_vertical" android:baselineAligned="false">
+    <TextView android:id="@+id/widget_status" android:layout_width="0dp" android:layout_height="wrap_content" android:text="点击标题绑定车辆" android:textSize="9sp" android:textColor="#9CB4A5" android:fontFamily="sans-serif-medium" android:layout_weight="1" android:maxLines="2" android:ellipsize="end" android:includeFontPadding="false" />
+    <TextView android:id="@+id/widget_receipt" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="回执 ›" android:textSize="9sp" android:textColor="#B6EFC8" android:fontFamily="sans-serif-medium" android:layout_marginStart="4dp" android:gravity="center" android:minHeight="24dp" android:minWidth="28dp" android:contentDescription="查询原指令回执" />
+  </LinearLayout>
+</LinearLayout>
