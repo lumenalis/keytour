@@ -2,7 +2,9 @@
 
 本清单记录「钥途」从私有自用版整理为公开仓库时执行的每一步，供维护者复查，也可供其他想开源类似项目的人参考。
 
-> 实际发布：<https://github.com/lumenalis/keytour> · Release v0.1.0：<https://github.com/lumenalis/keytour/releases/tag/v0.1.0>（APK `KeyTour-0.1.0-debug.apk`，4,043,990 B，SHA-256 `49cb3f0b…057bf9a`）。
+> 实际发布：<https://github.com/lumenalis/keytour> · Release v0.1.0：<https://github.com/lumenalis/keytour/releases/tag/v0.1.0>（APK `KeyTour-0.1.0-debug.apk`，3,730,066 B，MD5 `159a4542912449ff4d4b5131bc17df29`，SHA-256 `afc85b7d…fde43584`）。
+>
+> 更名记录（2026-12-19）：项目最初暂定名「山行钥匙 / Shanxing Key」（仓库 `shanxing-key`，包名 `com.shanxing.carkey`）；因名称含义不够直观，正式定名为 **「钥途 / KeyTour」**，仓库同步更名为 `keytour`（旧链接由 GitHub 自动跳转），包名改为 `com.keytour.carkey`、Application 类 `KeyTourApp`、布局标识 `com.keytour.carkey.home-layout`；原暂定名仅存在于早期 git 提交历史中，从未作为正式版本对外发布过 APK。
 
 ## A. 代码与素材去个人信息
 
@@ -29,8 +31,8 @@
 ## C. 法律与合规文件
 
 - [x] `LICENSE`：MIT，保留上游版权行与本项目版权行；
-- [x] `THIRD_PARTY_NOTICES.txt`（并拷贝到 APK assets）：上游项目、高德瓦片/Web 条款、Font Awesome、Material 图标、AndroidX、商标声明；
-- [x] `DISCLAIMER.md`：非官方、无关联声明、合法使用边界、禁止用途、风险自担；
+- [x] `THIRD_PARTY_NOTICES.txt`（并拷贝到 APK assets）：上游项目（作者 q10283245）、Kotlin/AndroidX/Jetpack/Font Awesome/Material 图标/JUnit/org.json/Gradle/AGP、高德瓦片条款、商标声明、自用声明；
+- [x] `DISCLAIMER.md` + README 顶部醒目声明：非官方、无关联、**个人自用工具按现状提供、作者与贡献者不承担任何后果**、合法使用边界、禁止用途、风险自担；
 - [x] `SECURITY.md`：漏洞与敏感信息私下报告渠道、支持范围；
 - [x] `CONTRIBUTING.md`：禁止提交真实敏感数据、DCO/许可约定、代码风格；
 - [x] `CHANGELOG.md`、`README.md`（含「它不包含什么」与使用步骤）、`docs/ARCHITECTURE.md`、`docs/BUILD.md`、`docs/PRIVACY.md`、`docs/KEY_MATERIAL.md`、本清单；
@@ -63,8 +65,8 @@ git push -u origin main
 
 - [x] 仓库可见性：Public；默认分支：`main`；
 - [x] About：中文简介 + topics（`jetour`、`android`、`ble`、`digital-key`、`car-control`、`kotlin`、`open-source`）；
-- [x] 创建 Release：tag `v0.1.0`，标题「钥途 v0.1.0」，说明与 `CHANGELOG.md` 对应；
-- [x] 上传构建产物：`KeyTour-0.1.0-debug.apk`（附 `SHA256SUMS.txt`）；
+- [x] 创建 Release：tag `v0.1.0`，标题「钥途 v0.1.0（KeyTour 0.1.0）」，说明与 `CHANGELOG.md` 对应并含致谢与自用免责；
+- [x] 上传构建产物：`KeyTour-0.1.0-debug.apk`（包名 `com.keytour.carkey`、应用名「钥途」，3,730,066 B；附 `SHA256SUMS.txt`）；
 - [x] 推送后实测：仓库页面 HTTP 200、API 返回 `private=false`、Release 资产可下载、下载后校验 SHA-256 一致；
 - [ ] GitHub Actions（模板见 `docs/github-actions-android.yml`）：需在网页 Actions 手动启用或使用含 `workflow` 权限的令牌推送后，确认首次运行通过（单测 + Debug 构建 + 隐私扫描）；
 - [x] Issue 模板（bug / feature）与 PR 模板启用，模板中提醒「勿贴敏感信息」。
