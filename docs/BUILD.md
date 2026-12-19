@@ -96,9 +96,10 @@ keyPassword=******
 
 CI 工作流位于 `.github/workflows/android.yml`，在 push / PR 时自动执行：
 
-1. 检出代码、安装 JDK 17 与 Android SDK 35；
+1. 检出代码、安装 JDK 17；使用 runner 预装的 Android SDK 安装 `platforms;android-35` 与 `build-tools;35.0.0`（不再使用已失效的 `android-actions/setup-android`）；
 2. 运行 `python3 tools/privacy_scan.py` 做隐私扫描；
-3. `./gradlew :jetour-ble:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug --console=plain`；
-4. 上传测试报告与 Debug APK 为构建产物（artifact）。
+3. 将 wrapper 的 Gradle 下载地址临时替换为官方 `services.gradle.org`（本地默认使用腾讯镜像）；
+4. `./gradlew :jetour-ble:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug --console=plain`；
+5. 上传测试报告与 Debug APK 为构建产物（artifact）。
 
 CI 不持有任何密钥或签名材料。

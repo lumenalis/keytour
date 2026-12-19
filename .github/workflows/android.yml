@@ -21,17 +21,21 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install Android SDK packages
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+        run: |
+          # Runner 已预装 Android SDK 与 cmdline-tools；不再使用 android-actions/setup-android（其 sdkmanager tools 在新 SDK 仓库已失效）
+          SDKMANAGER="$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools" -name sdkmanager -type f | sort | tail -1)"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Privacy scan
         run: python3 tools/privacy_scan.py
 
       - name: Make gradlew executable
         run: chmod +x android/gradlew
+
+      - name: Use official Gradle distribution in CI
+        run: sed -i 's#mirrors.cloud.tencent.com/gradle/#services.gradle.org/distributions/#g' android/gradle/wrapper/gradle-wrapper.properties
 
       - name: Unit tests and debug build
         working-directory: android
