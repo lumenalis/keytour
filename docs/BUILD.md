@@ -37,7 +37,7 @@ set JAVA_HOME=D:\AndroidDev\jdk17
 gradlew.bat :jetour-ble:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug
 ```
 
-产物：`android/app/build/outputs/apk/debug/app-debug.apk`（包名 `com.shanxing.carkey`）。
+产物：`android/app/build/outputs/apk/debug/app-debug.apk`（包名 `com.keytour.carkey`）。
 
 测试说明：
 

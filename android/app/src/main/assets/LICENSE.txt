@@ -1,6 +1,6 @@
 MIT License
 
-Copyright (c) 2026 Shanxing Key contributors (山行钥匙)
+Copyright (c) 2026 KeyTour contributors (钥途)
 Copyright (c) 2026 q10283245 and contributors (upstream project "zhilian-car-control" / 智联车控)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy

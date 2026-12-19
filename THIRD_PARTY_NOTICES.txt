@@ -1,19 +1,58 @@
-THIRD-PARTY NOTICES / 第三方组件与商标声明
-========================================
+THIRD-PARTY NOTICES / 第三方组件、开源项目与商标声明
+====================================================
 
-1. Upstream project
--------------------
-This project is a derivative of "zhilian-car-control / 智联车控" (Android client,
-vehicle SDK and UI assets), licensed under the MIT License,
-Copyright (c) 2026 q10283245 and contributors.
-Original repository: https://github.com/q10283245/zhilian-car-control
-Retained parts: Android UI framework and assets (car illustration, icon assets),
-the `sdk/chery-vehicle-sdk` module and the vehicle-service framework.
+本文件列出「钥途 / KeyTour」参考的开源项目、使用的第三方组件及其作者与许可。
+完整许可文本见仓库根目录的 LICENSE，以及 APK assets 中的 FONT_AWESOME_LICENSE.txt 与
+MATERIAL_ICONS_LICENSE.txt。
+
+1. Upstream project (primary reference) / 上游项目（主要参考）
+----------------------------------------------------------------
+This project is a derivative of "zhilian-car-control / 智联车控"
+(Android client, vehicle SDK and UI assets), licensed under the MIT License:
+
+  Project : https://github.com/q10283245/zhilian-car-control
+  Author  : q10283245 and contributors
+  License : MIT
+  Copyright (c) 2026 q10283245 and contributors
+
+We sincerely thank q10283245 and the upstream contributors for open-sourcing
+their work under MIT, which made this project possible.
+
+Retained parts: Android vehicle-control framework, the `sdk/chery-vehicle-sdk`
+module, and some UI/icon assets.
+Rewritten / added by this project: the `jetour-ble` BLE digital-key module
+(protocol implementation, GATT client, key manager state machine, passive
+entry / auto-lock, low-power policy), vehicle range presentation, home-screen
+widgets, vehicle map, generic user-configurable setup, and key-material import.
 Removed parts: iOS / HarmonyOS / watch projects, the legacy Ingeek BLE module,
-upstream release notes and documentation, and author-specific data.
+upstream release notes and documentation, upstream author-specific features
+(sponsor pages, chat group, reports board) and third-party online services
+(online update / online engineering-password calculator).
 
-2. Map tiles / 地图底图
------------------------
+2. Open-source libraries and components / 其他开源项目与组件
+------------------------------------------------------------
+- Kotlin — Copyright JetBrains s.r.o. and contributors — Apache License 2.0
+  https://kotlinlang.org/
+- AndroidX / Jetpack (including androidx.webkit) — Copyright The Android Open
+  Source Project / Google LLC — Apache License 2.0
+  https://developer.android.com/jetpack
+- Font Awesome Free — Copyright Fonticons, Inc. and contributors
+  Icons: CC BY 4.0; Fonts: SIL OFL 1.1; Code: MIT
+  https://fontawesome.com/license/free
+  License texts are bundled as assets/FONT_AWESOME_LICENSE.txt
+- Material Design Icons — Copyright Google LLC — Apache License 2.0
+  https://fonts.google.com/icons
+  License text is bundled as assets/MATERIAL_ICONS_LICENSE.txt
+- JUnit 4 — Copyright JUnit team / Eclipse Foundation — Eclipse Public
+  License 1.0 (test dependency only)  https://junit.org/junit4/
+- org.json — Copyright JSON.org and contributors — JSON License
+  (test dependency only)  https://github.com/stleary/JSON-java
+- Gradle — Copyright Gradle, Inc. — Apache License 2.0  https://gradle.org/
+- Android Gradle Plugin — Copyright Google LLC — Apache License 2.0
+  https://developer.android.com/build
+
+3. Map tiles / 地图底图
+------------------------
 The vehicle map page loads public raster tiles directly from AMap (高德地图) over HTTPS:
   https://wprd0{1-4}.is.autonavi.com/appmaptile?...
 Map data and tiles are © 高德地图 (Amap / AutoNavi) and are governed by their own terms
@@ -26,20 +65,14 @@ after an explicit in-app consent prompt and remains subject to AMap's terms.
 Vehicle coordinates are converted WGS84 → GCJ-02 locally for display; they are not
 sent to the tile server.
 
-3. Fonts and icons / 字体与图标
--------------------------------
-Font Awesome Free — icons; license: https://fontawesome.com/license/free
-  (CC BY 4.0, SIL OFL 1.1, MIT); see assets/FONT_AWESOME_LICENSE.txt
-Material Design Icons — license: Apache License 2.0;
-  see assets/MATERIAL_ICONS_LICENSE.txt
-App icon (山行钥匙 logo): original work created for this project, released under MIT.
-
-4. AndroidX / Jetpack
----------------------
-Copyright (c) The Android Open Source Project, licensed under Apache License 2.0.
+4. App icon / 应用图标
+----------------------
+The app icon (钥途 logo: key ring, mountain peak and key blade on a dark-green
+gradient) is an original vector artwork created for this project and is released
+under the MIT License. It contains no manufacturer logo or third-party artwork.
 
 5. Trademarks / 商标
----------------------
+--------------------
 "捷途" (Jetour), "奇瑞" (Chery) and other vehicle model or brand names are trademarks
 of their respective owners. They are used in this project only in a descriptive,
 nominative sense to indicate compatibility with vehicles the user owns and to refer to
@@ -47,3 +80,10 @@ account/vehicle data that the user themself logs into. This project is unofficia
 is not affiliated with, endorsed by, or sponsored by any vehicle manufacturer or
 its affiliates. No manufacturer logo, official application artwork, or proprietary
 binary is distributed in this repository or in the released APK.
+
+6. Self-use tool, no warranty / 自用声明
+----------------------------------------
+This project started as the author's personal tool for their own vehicle and is
+published for learning, research and community exchange only. It is provided "AS IS",
+without warranty of any kind. The authors and contributors accept no liability for
+any consequences of using or misusing this software. See DISCLAIMER.md for details.

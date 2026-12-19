@@ -1,4 +1,4 @@
-# 山行钥匙 · Shanxing Key
+# 钥途 · KeyTour
 
 > 面向捷途车主的**非官方开源 Android 蓝牙数字钥匙 / 车控客户端**。
 > 每位使用者登录**自己的**捷途账号、导入**自己的**本车蓝牙钥匙材料，所有凭据只保存在本人手机。
@@ -8,9 +8,11 @@
 ![Android](https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3DDC84.svg)
 ![Kotlin](https://img.shields.io/badge/Kotlin-1.9-7F52FF.svg)
 
-仓库地址：<https://github.com/lumenalis/shanxing-key> · 下载 APK：<https://github.com/lumenalis/shanxing-key/releases/latest>
+仓库地址：<https://github.com/lumenalis/keytour> · 下载 APK：<https://github.com/lumenalis/keytour/releases/latest>
 
 > ⚠️ **先读这个**：[DISCLAIMER.md](DISCLAIMER.md)（非官方声明、合法使用边界、车辆控制安全风险）。安装即表示你已阅读并同意：**仅用于操作你本人账号下的本人车辆，风险自担**。
+
+> 📌 **自用与免责声明**：本项目最初只是作者为**自己的车**编写的自用工具，出于学习、研究与交流目的开源；它不是商业产品，不承诺持续维护或兼容性。软件按「现状」（AS IS）提供，**使用或误用造成的一切后果（包括但不限于车辆损坏、安全事故、账号封禁、数据丢失、法律纠纷等）均由使用者自行承担，作者与贡献者不承担任何责任**。如果你不能接受，请不要使用本软件。
 
 ---
 
@@ -26,7 +28,7 @@
 - [已知限制](#已知限制)
 - [法律与合规说明](#法律与合规说明)
 - [参与贡献](#参与贡献)
-- [许可证与致谢](#许可证与致谢)
+- [参考的开源项目与致谢](#参考的开源项目与致谢)
 
 ---
 
@@ -64,10 +66,10 @@
 
 ## 给其他车主的使用步骤
 
-安装包可从 [GitHub Releases](https://github.com/lumenalis/shanxing-key/releases/latest) 获取（`ShanxingKey-<版本>-debug.apk`，使用 Android 调试签名，适合体验试用；若你自行构建的 APK 签名不同，需先卸载旧版再安装），也可以按[自行构建](#自行构建)编译。
+安装包可从 [GitHub Releases](https://github.com/lumenalis/keytour/releases/latest) 获取（`KeyTour-<版本>-debug.apk`，使用 Android 调试签名，适合体验试用；若你自行构建的 APK 签名不同，需先卸载旧版再安装），也可以按[自行构建](#自行构建)编译。
 
 1. **登录自己的账号**
-   打开「山行钥匙」，输入本人手机号，选择密码或短信验证码登录；首次登录会拉取本人账号下的车辆列表。
+   打开「钥途」，输入本人手机号，选择密码或短信验证码登录；首次登录会拉取本人账号下的车辆列表。
 2. **保存自己的车控密码（六位）**
    车辆页 →「捷途控车密码」→ 输入自己的 6 位数字车控密码。它只保存在本机（按账号 + VIN 加密），用于云端遥控与回执；开启蓝牙无感并不必须。
 3. **导入本车蓝牙钥匙材料**
@@ -137,7 +139,7 @@ cd android
 # 产物：android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
-- 包名：`com.shanxing.carkey`；版本：`0.1.0`（versionCode `1000001`）。
+- 包名：`com.keytour.carkey`；版本：`0.1.0`（versionCode `1000001`）。
 - 正式签名：使用你自己的 keystore，不要把 `*.jks / *.p12 / signing.properties` 提交到仓库（`.gitignore` 已忽略）。
 - 更多说明见 [docs/BUILD.md](docs/BUILD.md)。
 
@@ -203,8 +205,33 @@ tools/privacy_scan.py    提交前隐私扫描脚本（无真实数据也可运�
 
 ---
 
-## 许可证与致谢
+## 参考的开源项目与致谢
 
-- 本项目基于 **MIT** 许可证开源，详见 [LICENSE](LICENSE)；第三方组件、地图服务条款与商标声明见 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)。
-- 感谢上游项目 [q10283245/zhilian-car-control](https://github.com/q10283245/zhilian-car-control)（MIT）提供的 Android 车控框架、车辆 SDK 与 UI 素材；本项目在其基础上重写了蓝牙数字钥匙模块、续航口径、小组件、地图与通用化配置。
-- 地图底图由高德地图提供，遵循其服务条款与隐私政策。
+本项目能存在，首先要感谢上游开源作者与所有第三方组件的作者。完整版权与许可文本见 [LICENSE](LICENSE) 与 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)。
+
+### 上游项目（主要参考）
+
+| 项目 | 作者 | 许可 | 本项目的使用方式 |
+|---|---|---|---|
+| [q10283245/zhilian-car-control](https://github.com/q10283245/zhilian-car-control)（智联车控 · 云控/蓝牙钥匙版） | **q10283245** 及上游贡献者 | MIT | 本项目最直接的上游：沿用了其 Android 车控框架、`sdk/chery-vehicle-sdk` 车辆 SDK 与部分 UI/图标素材；在其基础上重写了蓝牙数字钥匙模块（`jetour-ble`）、无感与低功耗策略、续航口径、桌面小组件、车辆地图与通用化配置，并移除了原作者个人功能与第三方后端依赖。 |
+
+> 特别感谢 **q10283245** 将智联车控以 MIT 协议开源，让车控协议互操作研究与独立客户端开发有了可参考的起点。如果你也认可上游的工作，欢迎去给 [原仓库](https://github.com/q10283245/zhilian-car-control) 点一个 Star。
+
+### 其他开源项目与第三方组件
+
+| 项目 / 组件 | 作者 / 维护方 | 许可 | 用途 |
+|---|---|---|---|
+| [Kotlin](https://kotlinlang.org/) | JetBrains 及贡献者 | Apache-2.0 | 应用与蓝牙模块开发语言 |
+| [AndroidX / Jetpack](https://developer.android.com/jetpack)（含 `androidx.webkit`） | The Android Open Source Project / Google | Apache-2.0 | Android 平台兼容与 WebView 支持 |
+| [Font Awesome Free](https://fontawesome.com/) | Fonticons, Inc. 及贡献者 | 图标 CC BY 4.0 / 字体 SIL OFL 1.1 / 代码 MIT | 界面图标（许可文本见 `assets/FONT_AWESOME_LICENSE.txt`） |
+| [Material Design Icons](https://fonts.google.com/icons) | Google | Apache-2.0 | 界面图标（许可文本见 `assets/MATERIAL_ICONS_LICENSE.txt`） |
+| [JUnit 4](https://junit.org/junit4/) | JUnit 团队 / Eclipse Foundation | EPL-1.0 | 单元测试（仅测试依赖） |
+| [org.json](https://github.com/stleary/JSON-java) | JSON.org / 贡献者 | JSON License | 本地单元测试中的 JSON 解析（仅测试依赖） |
+| [Gradle](https://gradle.org/) / Android Gradle Plugin | Gradle, Inc. / Google | Apache-2.0 | 构建工具 |
+| 高德地图（底图瓦片） | 高德地图 / AutoNavi | 高德服务条款 | 车辆位置页面底图（不使用高德 SDK，仅按公开瓦片协议加载） |
+
+### 本项目自身的声明
+
+- 本项目以 **MIT** 许可证开源，详见 [LICENSE](LICENSE)；第三方组件、地图服务条款与商标声明见 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)。
+- **自用声明**：本项目是作者个人自用工具的开源版本，非商业产品、非官方客户端、不提供任何服务等级承诺；软件按「原样」（AS IS）提供，**不附带任何明示或默示担保，作者与贡献者不对使用或误用造成的任何后果承担责任**（详见 [DISCLAIMER.md](DISCLAIMER.md)）。
+- 商标「捷途」「奇瑞」及车型名称归其权利人所有，本项目仅在说明兼容对象时作指示性使用，与厂商无任何关联或授权关系。

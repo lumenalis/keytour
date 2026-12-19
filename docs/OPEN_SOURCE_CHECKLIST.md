@@ -1,8 +1,8 @@
 # 开源发布清单（Open Source Checklist）
 
-本清单记录「山行钥匙」从私有自用版整理为公开仓库时执行的每一步，供维护者复查，也可供其他想开源类似项目的人参考。
+本清单记录「钥途」从私有自用版整理为公开仓库时执行的每一步，供维护者复查，也可供其他想开源类似项目的人参考。
 
-> 实际发布：<https://github.com/lumenalis/shanxing-key> · Release v0.1.0：<https://github.com/lumenalis/shanxing-key/releases/tag/v0.1.0>（APK `ShanxingKey-0.1.0-debug.apk`，4,043,990 B，SHA-256 `49cb3f0b…057bf9a`）。
+> 实际发布：<https://github.com/lumenalis/keytour> · Release v0.1.0：<https://github.com/lumenalis/keytour/releases/tag/v0.1.0>（APK `KeyTour-0.1.0-debug.apk`，4,043,990 B，SHA-256 `49cb3f0b…057bf9a`）。
 
 ## A. 代码与素材去个人信息
 
@@ -13,7 +13,7 @@
 - [x] **示例地址与文案**：内网地址示例改为 `http://你的后端地址:8899`；删除「自研 / 山海车控」等个人版本字样；
 - [x] **上游作者个人信息**：删除赞助页、收款人姓名、抖音主页、QQ 群、作者实测库页面与相关单测（`AuthorSupport` / `AuthorSponsorActivity` / `SupporterBoardActivity` / `SupporterFeed` / `SponsorImageProvider` / `VehicleReportsActivity`）；
 - [x] **第三方后端依赖**：删除应用内在线更新（上游作者的部署域名）与工程模式密码在线计算（上游接入的第三方计算服务，会把 VIN 发给第三方），并将 `AppUpdateProtocol.digest` 提取为本地工具 `Hashing.sha256Hex`；
-- [x] **标识符**：布局格式标识由上游域名前缀改为 `com.shanxing.carkey.home-layout`；包名改为 `com.shanxing.carkey`；应用名「山行钥匙」；原创矢量图标；
+- [x] **标识符**：布局格式标识由上游域名前缀改为 `com.keytour.carkey.home-layout`；包名改为 `com.keytour.carkey`；应用名「钥途」；原创矢量图标；
 - [x] **权限精简**：移除已不用的 `REQUEST_INSTALL_PACKAGES` 与 QQ 群跳转 `queries`；
 - [x] **品牌声明**：仅在兼容说明与必要文案中保留「捷途」；删除一切官方素材与「官方合作」暗示。
 
@@ -53,18 +53,18 @@ git init -b main
 git add -A
 git status                      # 确认无 local.properties / build / apk / vck_vectors.json
 python tools/privacy_scan.py    # 必须返回 0
-git commit -m "chore: initial public release of Shanxing Key 0.1.0"
+git commit -m "chore: initial public release of KeyTour 0.1.0"
 
 # 2. 创建公开仓库并推送（也可用 GitHub 网页或 API）
-#    仓库名建议 shanxing-key，description 与 topics 见下
-git remote add origin https://github.com/<owner>/shanxing-key.git
+#    仓库名建议 keytour，description 与 topics 见下
+git remote add origin https://github.com/<owner>/keytour.git
 git push -u origin main
 ```
 
 - [x] 仓库可见性：Public；默认分支：`main`；
 - [x] About：中文简介 + topics（`jetour`、`android`、`ble`、`digital-key`、`car-control`、`kotlin`、`open-source`）；
-- [x] 创建 Release：tag `v0.1.0`，标题「山行钥匙 v0.1.0」，说明与 `CHANGELOG.md` 对应；
-- [x] 上传构建产物：`ShanxingKey-0.1.0-debug.apk`（附 `SHA256SUMS.txt`）；
+- [x] 创建 Release：tag `v0.1.0`，标题「钥途 v0.1.0」，说明与 `CHANGELOG.md` 对应；
+- [x] 上传构建产物：`KeyTour-0.1.0-debug.apk`（附 `SHA256SUMS.txt`）；
 - [x] 推送后实测：仓库页面 HTTP 200、API 返回 `private=false`、Release 资产可下载、下载后校验 SHA-256 一致；
 - [ ] GitHub Actions（模板见 `docs/github-actions-android.yml`）：需在网页 Actions 手动启用或使用含 `workflow` 权限的令牌推送后，确认首次运行通过（单测 + Debug 构建 + 隐私扫描）；
 - [x] Issue 模板（bug / feature）与 PR 模板启用，模板中提醒「勿贴敏感信息」。

@@ -27,7 +27,7 @@ android {
     namespace = "io.github.cherycontrol"
     compileSdk = 35
     defaultConfig {
-        applicationId = "com.shanxing.carkey" // 通用开源版包名：可与官方 App 并存安装
+        applicationId = "com.keytour.carkey" // 通用开源版包名：可与官方 App 并存安装
         minSdk = 26
         targetSdk = 35
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

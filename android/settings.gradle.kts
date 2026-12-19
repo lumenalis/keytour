@@ -16,6 +16,6 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "ShanxingKey"
+rootProject.name = "KeyTour"
 include(":app", ":chery-sdk", ":jetour-ble")
 project(":chery-sdk").projectDir = file("../sdk/chery-vehicle-sdk/android")

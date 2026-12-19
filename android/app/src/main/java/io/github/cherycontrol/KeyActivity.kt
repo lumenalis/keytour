@@ -184,7 +184,7 @@ class KeyActivity : Activity() {
                     android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                     android.net.Uri.parse("package:$packageName")
                 ))
-            } catch (_: Throwable) { toast("请手动到「设置→应用→山行钥匙」设置电池与自启动") }
+            } catch (_: Throwable) { toast("请手动到「设置→应用→钥途」设置电池与自启动") }
         })
         ui.space(content, 10)
 

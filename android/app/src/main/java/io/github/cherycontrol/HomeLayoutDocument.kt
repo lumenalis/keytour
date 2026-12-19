@@ -6,7 +6,7 @@ import org.json.JSONArray
 /** Portable, layout-only contract. Sample telemetry is preview metadata, never runtime state. */
 data class HomeLayoutDocument(val blocks: List<HomeBlock>,val page: HomeStyle) {
  companion object {
-  const val FORMAT="com.shanxing.carkey.home-layout"
+  const val FORMAT="com.keytour.carkey.home-layout"
   const val LIMIT=600000
   fun decode(bytes: ByteArray): HomeLayoutDocument {
    require(bytes.size in 1..LIMIT) {"布局文件为空或超过600KB"}
