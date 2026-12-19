@@ -2,6 +2,8 @@
 
 本清单记录「山行钥匙」从私有自用版整理为公开仓库时执行的每一步，供维护者复查，也可供其他想开源类似项目的人参考。
 
+> 实际发布：<https://github.com/lumenalis/shanxing-key> · Release v0.1.0：<https://github.com/lumenalis/shanxing-key/releases/tag/v0.1.0>（APK `ShanxingKey-0.1.0-debug.apk`，4,043,990 B，SHA-256 `49cb3f0b…057bf9a`）。
+
 ## A. 代码与素材去个人信息
 
 - [x] **车辆身份**：删除按 VIN 特判的逻辑（`JetourDisplayName` 中不再有固定 VIN）、删除所有真实 VIN；
