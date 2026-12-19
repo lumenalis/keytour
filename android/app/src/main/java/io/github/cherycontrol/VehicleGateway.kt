@@ -24,6 +24,8 @@ interface VehicleGateway {
  fun submit(action: Action,vin: String,temperature: Int,minutes: Int)
  fun submitConfigured(control: ConfiguredControl,vin: String) {error("此服务暂不支持自定义操作")}
  fun readData(key: String,vin: String,parameters: JSONObject=JSONObject()): Any? {require(parameters.length()==0);if(key=="state") return state(vin);error("当前平台不支持此数据")}
+ /** 用当前登录账号从官方云端领取本车离线蓝牙钥匙材料（仅本人账号名下车辆；返回原始字段，由调用方本地派生并加密保存）。 */
+ fun pullOfflineKeyMaterial(vin: String): JSONObject {error("当前服务不支持从云端领取蓝牙钥匙")}
  fun receipt(wait: Boolean): CommandResult
  fun dismissPending(expected: CommandTicket)
  fun logout()

@@ -2,6 +2,18 @@
 
 本项目遵循语义化版本。日期为发布或提交日期。
 
+## [0.2.0] - 2026-12-20
+
+### 新增
+- **一键从云端领取本车钥匙**：数字钥匙页新增「① 一键领取本车钥匙」。使用当前登录的本人捷途账号，调用官方云端 `v1/kdc/getPullOfflineVk` 领取本车离线蓝牙钥匙原始字段（`sk/vck/eDF/vckinfo/key_id`），在本地派生并由 Android Keystore 加密保存；不显示、不记录密钥，仅允许当前账号名下车辆。
+- **扫描车机蓝牙**：数字钥匙页新增「② 扫描车机蓝牙」。扫描约 8 秒列出附近有名称的 BLE 设备（疑似车机优先、按 RSSI 排序），点选后自动填入车机蓝牙名与 MAC，免手填。
+- `KeyMaterialImport` 支持直接解析云端 `getPullOfflineVk` 响应格式（`sk/vck/eDF/vckinfo/key_id`），作为手动导入的第三种格式。
+- SDK `JetourSTSPClient.pullOfflineVk(vin)`：新增带签名的 KDC 领取路由与单测；`VehicleGateway` 增加 `pullOfflineKeyMaterial` 扩展点。
+- 新增 `BleCandidate` 排序纯函数与 `BleDiscovery` 扫描器及单测。
+
+### 改进
+- 数字钥匙页与设置页加入两步引导（云端领取 → 扫描车机），保留 JSON 导入与自建后端 `/vk` 作为备选；更新 README、钥匙材料、隐私说明等文档。
+
 ## [0.1.0] - 2026-12-19
 
 首个公开开源通用版（钥途 / KeyTour）。

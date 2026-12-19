@@ -62,8 +62,16 @@ class JetourSTSPTest {
             assertTrue(envelope.getString("randomstr").matches(Regex("[a-f0-9]{32}")))
             val encoded = if (path.endsWith("sdkAuth")) old.getString("auth") else {
                 val request = JSONObject(String(JetourSTSPClient.aes(Base64.getDecoder().decode(envelope.getString("body")),key,false),Charsets.UTF_8))
-                assertEquals("synthetic-auth-user",request.getString("userId"))
+                if (!path.endsWith("getPullOfflineVk")) assertEquals("synthetic-auth-user",request.getString("userId"))
                 val response = when {
+                    path.endsWith("getPullOfflineVk") -> {
+                        assertEquals("synthetic-auth-user",request.getString("LOGIN_USERID"))
+                        assertEquals("LVVTEST0000000001",request.getString("sbmID"))
+                        assertTrue(request.getString("trnd").matches(Regex("[0-9]{16}")))
+                        assertTrue(request.getString("curTime").matches(Regex("[0-9]{8}T[0-9]{6}Z")))
+                        JSONObject().put("key_id","fixture-key").put("vckinfo","aabbccddeeff00112233")
+                            .put("eDF","33".repeat(32)).put("sk","11".repeat(32)).put("vck","22".repeat(32))
+                    }
                     path.endsWith("queryBindList") -> { assertEquals("JETOUR",request.getString("brandCode")); list }
                     path.endsWith("queryVehStatus") || path.endsWith("queryVehStatusEV") -> stateByPath[path] ?: state
                     path.endsWith("getVehFuns") -> JSONObject().put("vin",request.getString("vin")).put("funs",JSONArray())
@@ -116,6 +124,19 @@ class JetourSTSPTest {
                 expected.keys().forEach { key -> assertEquals(row.getString("name")+" "+key,expected.get(key),value.get(key)) }
             }
         }
+    }
+    @Test fun pullOfflineKeyMaterialRequiresOwnedVinAndUsesSignedKdcRoute() {
+        val fake = Fake(); val vin = "LVVTEST0000000001"
+        fake.list = JSONObject().put("bindDtos",JSONArray().put(JSONObject().put("vin",vin).put("platform","2"))).put("grantDtos",JSONArray())
+        val client = JetourSTSPClient(fake.config,"fixture-token","stable-device",fake)
+        val result = client.pullOfflineVk(vin)
+        assertEquals("fixture-key",result.getString("key_id"))
+        assertEquals("aabbccddeeff00112233",result.getString("vckinfo"))
+        assertEquals("/app-btkey/v1/kdc/getPullOfflineVk",fake.routes.last())
+        val before = fake.routes.size
+        val error = assertThrows(CheryException::class.java) { client.pullOfflineVk("LVVTEST0000000009") }
+        assertEquals("authentication",error.kind)
+        assertFalse(fake.routes.drop(before).contains("/app-btkey/v1/kdc/getPullOfflineVk"))
     }
     @Test fun controlCredentialRestoreRotationAndHeaderScope() {
         val fake=Fake();val vin="LVVTEST0000000001"

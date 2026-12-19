@@ -17,8 +17,10 @@ import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import io.github.cherycontrol.jetourble.BleDiscovery
 import io.github.cherycontrol.jetourble.JetourKeyService
 import io.github.cherycontrol.jetourble.KeyManager
+import io.github.cherycontrol.jetourble.SecurePrefs
 import org.json.JSONObject
 
 /**
@@ -41,6 +43,7 @@ class KeyActivity : Activity() {
     private lateinit var btnConnect: TextView
     private lateinit var btnService: TextView
     private var logCount = -1
+    private var bleScanCancel: (() -> Unit)? = null
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -146,6 +149,26 @@ class KeyActivity : Activity() {
         tvCommand = ui.text("最近命令：—", 12f, ui.secondary)
         status.addView(tvCommand)
         content.addView(status)
+        ui.space(content, 14)
+
+        // 新手两步：① 用已登录账号从云端领取本车钥匙；② 扫描并选择车机蓝牙（自动填入名称/MAC）
+        val guide = ui.panel(0)
+        guide.addView(ui.listRow(
+            if (KeyManager.hasMaterial()) "从云端重新领取本车钥匙" else "① 一键领取本车钥匙（推荐）",
+            if (KeyManager.hasMaterial()) "已领取；换手机/重装或材料失效时可再次领取（仅本人账号名下车辆）"
+            else "用当前登录的本人捷途账号从云端领取本车离线钥匙，仅加密保存在本机",
+            R.drawable.ic_lock
+        ) { confirmCloudPull() })
+        ui.line(guide, 64)
+        val cfgNow = KeyManager.config()
+        val bleReady = cfgNow.bleName.isNotBlank() || cfgNow.bleMac.isNotBlank()
+        guide.addView(ui.listRow(
+            if (bleReady) "重新扫描车机蓝牙" else "② 扫描车机蓝牙（免手填）",
+            if (bleReady) "当前：${cfgNow.bleName.ifBlank { "—" }} · ${cfgNow.bleMac.ifBlank { "未设置 MAC" }}"
+            else "把手机靠近车辆扫描约 8 秒，选择信号最强的车机即可自动填入蓝牙名/MAC",
+            R.drawable.ic_car
+        ) { scanCarBleDialog() })
+        content.addView(guide)
         ui.space(content, 14)
 
         // 连接 / 服务
@@ -376,10 +399,118 @@ class KeyActivity : Activity() {
         setPadding(ui.dp(8), ui.dp(8), ui.dp(8), ui.dp(8))
     }
 
+    /** 从云端一键领取前的确认与说明（明确仅使用本人账号、本人车辆，风险自担）。 */
+    private fun confirmCloudPull() {
+        val vin = KeyManager.config().vin.trim().uppercase()
+        if (vin.length != 17) {
+            toast("未获取到本车 17 位 VIN：请先返回主界面选中车辆，或在设置中填写 VIN")
+            return
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("从云端领取本车钥匙？")
+            .setMessage("将使用你当前登录的捷途账号访问官方云端，领取属于当前账号下本车（VIN 尾号 ${vin.takeLast(6)}）的离线蓝牙钥匙材料。\n\n材料只加密保存在本机，不会上传到其他服务器；本应用不提供任何提取工具，仅限用于本人账号下的本人车辆，请遵守官方用户协议，风险自担。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("领取") { _, _ -> pullKeyFromCloud() }
+            .show()
+    }
+
+    /** 用当前已登录的本人账号从官方云端领取本车离线钥匙材料，本地派生并加密保存（不显示密钥）。 */
+    private fun pullKeyFromCloud() {
+        val cfg = KeyManager.config()
+        val vin = cfg.vin.trim().uppercase()
+        if (vin.length != 17) { toast("未获取到本车 17 位 VIN"); return }
+        val svc = try {
+            VehicleProviders.service(applicationContext)
+        } catch (e: Throwable) {
+            toast("服务不可用：${e.message}")
+            return
+        }
+        toast("正在从云端领取本车钥匙…")
+        Thread {
+            var ok = false
+            var message = ""
+            try {
+                val raw = svc.pullOfflineKeyMaterial(vin)
+                val material = KeyMaterialImport.parse(raw.toString(), vin)
+                SecurePrefs(applicationContext).saveMaterial(material)
+                if (cfg.vin.isBlank()) cfg.vin = vin
+                KeyManager.addLog("✅ 已从云端领取本车钥匙材料（keyId=${material.optString("keyId").ifBlank { "—" }}，仅本机加密保存）")
+                ok = true
+            } catch (e: Throwable) {
+                message = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+                KeyManager.addLog("✗ 云端领取钥匙失败：$message")
+            }
+            runOnUiThread {
+                refresh()
+                if (ok) {
+                    toast("本车钥匙已领取并保存（仅本机）")
+                    if (cfg.bleName.isBlank() && cfg.bleMac.isBlank()) scanCarBleDialog()
+                } else {
+                    toast("领取失败：$message")
+                }
+            }
+        }.start()
+    }
+
+    /** 扫描附近 BLE 设备，帮用户选择本车车机蓝牙并自动填入名称/MAC（不连接、不读写数据）。 */
+    private fun scanCarBleDialog() {
+        if (!hasBlePermission()) {
+            requestNeededPermissions()
+            toast("请先授予「附近设备/蓝牙」权限，然后再点扫描")
+            return
+        }
+        val adapter = try { android.bluetooth.BluetoothAdapter.getDefaultAdapter() } catch (_: Throwable) { null }
+        if (adapter == null) { toast("此设备不支持蓝牙"); return }
+        if (!adapter.isEnabled) { toast("请先打开手机蓝牙"); return }
+        ui.sheet(this, "扫描车机蓝牙", onDismiss = { bleScanCancel?.invoke(); bleScanCancel = null }) { body, dialog ->
+            ui.label(body, "请把手机拿在车旁并保持亮屏（车辆需处于蓝牙可被发现的时段，例如刚靠近/解锁或通电时）。扫描约 8 秒后选择你的车机：标「疑似本车」的是广播了本车数字钥匙服务的设备；其余按信号强弱排列（RSSI 越接近 0 越强）。", 12f, ui.secondary)
+            ui.space(body, 10)
+            val listBox = ui.column()
+            lateinit var btn: TextView
+            btn = ui.action("开始扫描", primary = true) {
+                listBox.removeAllViews()
+                ui.label(listBox, "正在扫描附近蓝牙设备…", 12f, ui.secondary)
+                btn.text = "正在扫描…（8 秒）"
+                btn.isEnabled = false
+                bleScanCancel?.invoke()
+                bleScanCancel = BleDiscovery.scan(this, 8000L) { list ->
+                    if (dialog.isShowing) {
+                        btn.text = "重新扫描"
+                        btn.isEnabled = true
+                        listBox.removeAllViews()
+                        if (list.isEmpty()) {
+                            ui.label(listBox, "没有发现附近有名称的 BLE 设备。请确认蓝牙已打开、已授予「附近设备」权限、手机贴近车辆后重试。", 12f, ui.secondary)
+                        } else {
+                            ui.label(listBox, "选择你的车机蓝牙（如不确定，选带「疑似本车」或信号最强的）：", 12f, ui.secondary)
+                            ui.space(listBox, 6)
+                            for (c in list.take(12)) {
+                                val title = c.name + if (c.likelyCar) "（疑似本车）" else ""
+                                listBox.addView(ui.listRow(title, "${c.mac} · RSSI ${c.rssi} dBm", R.drawable.ic_lock) {
+                                    KeyManager.config().bleName = c.name
+                                    KeyManager.config().bleMac = c.mac
+                                    KeyManager.addLog("已选择车机蓝牙：${c.name}（${c.mac}，RSSI ${c.rssi}）")
+                                    bleScanCancel?.invoke(); bleScanCancel = null
+                                    dialog.dismiss()
+                                    refresh()
+                                    toast("已保存车机蓝牙：${c.name}")
+                                })
+                            }
+                        }
+                    }
+                }
+            }
+            body.addView(btn)
+            ui.space(body, 8)
+            body.addView(listBox)
+            ui.space(body, 8)
+            ui.label(body, "扫描不到或名称不确定时：先在官方 App 的蓝牙钥匙页面确认车机蓝牙名称，再到「设置 → 车机蓝牙名/MAC」手动填写；也可以在设置里用 JSON 导入或自建后端。", 12f, ui.secondary)
+        }
+    }
+
     private fun importMaterialDialog() {
         val cfg = KeyManager.config()
         ui.sheet(this, "导入本车钥匙材料") { body, dialog ->
-            ui.label(body, "粘贴你自己的本车钥匙材料 JSON（只保存在本机，按 Android Keystore 加密，不会上传）。两种格式任选其一：", 12f, ui.secondary)
+            ui.label(body, "粘贴你自己的本车钥匙材料 JSON（只保存在本机，按 Android Keystore 加密，不会上传）。以下格式任选其一（一般用户直接用「一键从云端领取」即可，无需手填）：", 12f, ui.secondary)
             ui.space(body, 6)
             ui.label(body, "① 派生材料：{\"vin\":\"本车17位VIN\",\"vckKey\":\"64位hex\",\"df\":\"64位hex\",\"eDF\":\"64位hex\",\"vckinfo\":\"hex\",\"bleName\":\"车机蓝牙名（可选）\",\"bleMac\":\"AA:BB:CC:DD:EE:FF（可选）\",\"keyId\":\"（可选）\"}\n② 离线钥匙原始字段：{\"vin\":\"…\",\"sk\":\"64位hex\",\"vck\":\"64位hex\",\"eDF\":\"64位hex\",\"cloudVckinfo\":\"hex\"}，由本应用在本地按 VIN 派生", 12f, ui.secondary)
             ui.space(body, 6)
@@ -457,7 +588,19 @@ class KeyActivity : Activity() {
             ui.space(body, 4)
             ui.label(body, "当前钥匙材料：${KeyManager.materialInfo()}", 12f, ui.secondary)
             ui.space(body, 10)
-            body.addView(ui.action("保存设置", primary = true) {
+            body.addView(ui.action("一键从云端领取本车钥匙（推荐）", primary = true) {
+                applyFields(cfg, fUrl, fToken, fVin, fName, fMac, fNear, fFar, fCool, fEv)
+                dialog.dismiss()
+                confirmCloudPull()
+            })
+            ui.space(body, 8)
+            body.addView(ui.action("扫描车机蓝牙并自动填入名称/MAC") {
+                applyFields(cfg, fUrl, fToken, fVin, fName, fMac, fNear, fFar, fCool, fEv)
+                dialog.dismiss()
+                scanCarBleDialog()
+            })
+            ui.space(body, 8)
+            body.addView(ui.action("保存设置") {
                 applyFields(cfg, fUrl, fToken, fVin, fName, fMac, fNear, fFar, fCool, fEv)
                 dialog.dismiss()
                 refresh()

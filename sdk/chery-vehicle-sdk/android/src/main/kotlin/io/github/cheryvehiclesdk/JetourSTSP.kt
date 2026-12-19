@@ -101,6 +101,26 @@ class JetourSTSPClient(
         requireVehicle(vin)
         request(SCENES, vehicleBody(vin), sessionKey()).also { if(it.has("vin") && it.opt("vin") != vin)throw CheryException("protocol") }
     }
+    /**
+     * 领取本车离线蓝牙钥匙材料（官方 App 同源接口 `v1/kdc/getPullOfflineVk`）。
+     * 仅允许当前已登录账号名下的车辆；返回 `sk / vck / eDF / vckinfo / key_id` 等原始字段。
+     * 调用方须在本地派生并加密保存，不要记录或回显返回内容。
+     */
+    @Synchronized fun pullOfflineVk(vin: String): JSONObject = operation {
+        checkVIN(vin)
+        authorizedVehicle(vin)
+        val userId = authenticated!!.getString("userId")
+        val trnd = buildString { repeat(16) { append(random.nextInt(10)) } }
+        val curTime = SimpleDateFormat("yyyyMMdd'T'HHmmss'Z'", Locale.ROOT).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }.format(Date())
+        val body = JSONObject().put("LOGIN_USERID", userId).put("trnd", trnd).put("sbmID", vin).put("curTime", curTime)
+        val result = request(KDC_PULL, body, sessionKey())
+        for (field in listOf("sk", "vck", "eDF", "vckinfo")) {
+            if (result.optString(field).isBlank()) throw CheryException("protocol")
+        }
+        result
+    }
     fun submitControl(vin: String, action: String, parameters: JSONObject, modelCode: String, pcode: String = "",
                       beforeSubmit: ((CommandTicket) -> Unit)? = null): CommandTicket =
         submitCommand(vin, STSP.control(action, JSONObject(parameters.toString())).getJSONObject("command"),
@@ -362,7 +382,7 @@ class JetourSTSPClient(
     }
     private fun request(path: String, body: JSONObject, key: ByteArray?, beforeSend: (() -> Unit)? = null,
                         requestTimeoutMillis: Int = timeoutMillis): JSONObject {
-        if (path !in setOf(AUTH,LIST,STATE,STATE_EV,PERMISSIONS,SCENES,CONTROL,RESULT) || (path in setOf(SCENES,CONTROL,RESULT) && key == null)) throw CheryException("unsupported")
+        if (path !in setOf(AUTH,LIST,STATE,STATE_EV,PERMISSIONS,SCENES,CONTROL,RESULT,KDC_PULL) || (path in setOf(SCENES,CONTROL,RESULT,KDC_PULL) && key == null)) throw CheryException("unsupported")
         val prepared = wire(path, body, key).toString()
         if (path == CONTROL) beforeSend?.invoke()
         val headers = mutableMapOf("Content-Type" to "application/json; charset=utf-8","User-Agent" to "okhttp/4.12.0",
@@ -442,6 +462,7 @@ class JetourSTSPClient(
         }
 
         private const val AUTH = "/app-vehicle/v1/appKey/sdkAuth"
+        private const val KDC_PULL = "/app-btkey/v1/kdc/getPullOfflineVk"
         private const val LIST = "/app-btkey/v1/btKey/queryBindList"
         private const val STATE = "/app-vehicle/v2/appVehicle/queryVehStatus"
         private const val STATE_EV = "/app-vehicle/v2/appVehicle/queryVehStatusEV"

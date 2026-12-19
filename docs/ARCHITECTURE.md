@@ -44,18 +44,18 @@
 3. 车辆列表与车况快照由 SDK 向厂商云端请求；应用只展示，不做猜测——未上报字段显示「—」。
 4. 云端车控（开锁/空调/寻车等）在用户确认后由 SDK 发送，并以回执票据确认结果。
 
-### 2.2 蓝牙数字钥匙（本地 BLE，不经过任何第三方）
+### 2.2 蓝牙数字钥匙（本地 BLE + 可选的云端领钥匙）
 
-1. 使用者在设置中导入**本人本车**的钥匙材料（JSON）。
-2. 材料以 Android Keystore AES-256-GCM 加密存入 `jetour_ble_secure`，日志与界面均不回显密钥。
-3. `KeyManager` 启动后由 `JetourBleClient` 扫描车机广播，连接 GATT 并完成协议握手。
+1. 使用者在数字钥匙页点「① 一键领取本车钥匙」：`JetourSTSPClient.pullOfflineVk(vin)` 用本人登录会话、按与其他云端请求相同的签名信封请求官方 `/app-btkey/v1/kdc/getPullOfflineVk`（先校验 VIN 属于当前账号），返回 `sk / vck / eDF / vckinfo / key_id`；`KeyMaterialImport` 在本地派生 `vckKey / df / eDF / vckinfo`，再由 `SecurePrefs` 以 Android Keystore AES-256-GCM 加密存入 `jetour_ble_secure`。日志与界面均不回显密钥。也支持手动导入 JSON（已派生 / 离线原始字段 / 云端响应原样）或从使用者自建后端 `/vk` 获取。
+2. 使用者点「② 扫描车机蓝牙」：`BleDiscovery` 扫描附近有名称的 BLE 广播约 8 秒，按「广播本车数字钥匙服务 UUID → RSSI 强弱」排序供选择；点选后把蓝牙名/MAC 写入 `jetour_ble_cfg`。扫描不连接设备、不读写数据。
+3. `KeyManager` 启动后由 `JetourBleClient` 按配置的蓝牙名/MAC 扫描车机广播，连接 GATT 并完成协议握手。
 4. 握手成功进入 `READY`，按官方 PEPS 节奏发位置包并采样 RSSI，驱动无感解锁/上锁。
 5. 手动解锁/上锁优先走 BLE；仅当使用者在设置中填写了自建后端地址时，才在 BLE 不可用/失败时回退到自建后端。
 
 ### 2.3 可选的自建云控后端
 
 - 留空服务地址 = 纯蓝牙模式，应用不会向任何第三方服务器发送请求。
-- 填写后仅用于：BLE 未就绪/失败时的解锁/上锁兜底、`/vk` 获取材料、按 SOC 自动停充。
+- 填写后仅用于：BLE 未就绪/失败时的解锁/上锁兜底、`/vk` 获取材料（作为云端领取失败时的备选）、按 SOC 自动停充。
 - 后端协议与部署方式不在本仓库范围内，使用者需自行负责其安全性与合法性。
 
 ---

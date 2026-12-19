@@ -34,6 +34,11 @@ class JetourVehicleService(private val context:Context):VehicleGateway {
   return p.copy(system=VehicleCoordinateSystem.WGS84,reportedAt=at)
  }
  override fun location(vin:String):Pair<Double,Double> {val s=state(vin);return s.getDouble("lat") to s.getDouble("lon")}
+ @Synchronized override fun pullOfflineKeyMaterial(vin:String):JSONObject {
+  if(client==null) restore()
+  val row=vehicles().singleOrNull {it.optString("vin")==vin} ?: error("车辆不属于当前账号，请重新登录并选中本车")
+  return c().pullOfflineVk(row.getString("vin")).put("vin",vin)
+ }
  override fun readData(key:String,vin:String,parameters:JSONObject):Any? {require(parameters.length()==0);return when(key){"state"->state(vin);"permissions"->c().permissions(vin);"scenes"->c().scenes(vin);else->error("捷途暂不支持该查询")}}
  override fun submit(action:Action,vin:String,temperature:Int,minutes:Int) {
   require(temperature in 16..30 && minutes in 5..30)

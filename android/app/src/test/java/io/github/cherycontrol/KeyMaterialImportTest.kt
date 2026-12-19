@@ -55,6 +55,25 @@ class KeyMaterialImportTest {
         assertFalse(out.has("bleMac"))
     }
 
+    @Test fun acceptsCloudPullOfflineVkResponse() {
+        val cloudVckinfo = "66".repeat(40)
+        val text = JSONObject()
+            .put("key_id", "S_00000_fixture")
+            .put("sk", hex64)
+            .put("vck", hex64b)
+            .put("eDF", hex64c)
+            .put("vckinfo", cloudVckinfo)
+            .toString()
+        val out = KeyMaterialImport.parse(text, vin)
+        val expected = VckProto.deriveKeyMaterial(hex64, hex64b, hex64c, cloudVckinfo, vin)
+        assertEquals(vin, out.getString("vin"))
+        assertEquals(expected.vckKeyHex, out.getString("vckKey"))
+        assertEquals(expected.dfHex, out.getString("df"))
+        assertEquals(hex64c, out.getString("eDF"))
+        assertEquals(expected.vckinfoHex, out.getString("vckinfo"))
+        assertEquals("S_00000_fixture", out.getString("keyId"))
+    }
+
     @Test fun rejectsInvalidInputWithoutEchoingSecrets() {
         val cases = listOf(
             "" to "JSON",

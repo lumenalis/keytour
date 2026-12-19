@@ -4,6 +4,8 @@
 
 > 实际发布：<https://github.com/lumenalis/keytour> · Release v0.1.0：<https://github.com/lumenalis/keytour/releases/tag/v0.1.0>（APK `KeyTour-0.1.0-debug.apk`，3,730,066 B，MD5 `159a4542912449ff4d4b5131bc17df29`，SHA-256 `afc85b7d…fde43584`）。
 >
+> 更新发布（2026-12-20）：Release v0.2.0：<https://github.com/lumenalis/keytour/releases/tag/v0.2.0>（新增应用内「一键领取本车钥匙」与「扫描车机蓝牙」；APK `KeyTour-0.2.0-debug.apk`，3,742,850 B，MD5 `1cc65a2a4a845f13272ecae9413b4ecd`，SHA-256 `cf1da509…0747f9fce`）。
+>
 > 更名记录（2026-12-19）：项目最初暂定名「山行钥匙 / Shanxing Key」（仓库 `shanxing-key`，包名 `com.shanxing.carkey`）；因名称含义不够直观，正式定名为 **「钥途 / KeyTour」**，仓库同步更名为 `keytour`（旧链接由 GitHub 自动跳转），包名改为 `com.keytour.carkey`、Application 类 `KeyTourApp`、布局标识 `com.keytour.carkey.home-layout`；原暂定名仅存在于早期 git 提交历史中，从未作为正式版本对外发布过 APK。
 
 ## A. 代码与素材去个人信息
@@ -22,7 +24,9 @@
 ## B. 通用化改造
 
 - [x] 所有账号、车辆、车控密码、钥匙材料由使用者在运行期自行登录/导入；
-- [x] 钥匙材料支持「已派生材料」与「离线原始字段本地派生」两种导入格式，校验错误不回声密钥；
+- [x] 钥匙材料支持「已派生材料」「离线原始字段本地派生」「官方云端 `getPullOfflineVk` 响应原样」三种导入格式，校验错误不回声密钥；
+- [x] 新增应用内「一键领取本车钥匙」：用使用者本人登录会话直连官方云端同名接口，仅允许当前账号名下车辆，本地派生并 Keystore 加密保存，不显示/不记录密钥、不经过第三方；
+- [x] 新增「扫描车机蓝牙」：扫描附近有名称的 BLE 广播约 8 秒，疑似本车（广播本车数字钥匙服务 UUID）优先并按 RSSI 排序，点选后自动填入蓝牙名/MAC；不连接、不读写数据；
 - [x] 车机蓝牙名/前缀、MAC、近/远阈值、冷却时间、纯电满电续航基准均可在「钥匙与高级设置」中配置；
 - [x] 自建后端地址与令牌留空即纯蓝牙模式；
 - [x] 移除其他品牌车辆服务入口文案，固定捷途车控；
