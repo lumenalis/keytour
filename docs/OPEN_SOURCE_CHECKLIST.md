@@ -68,7 +68,7 @@ git push -u origin main
 - [x] 创建 Release：tag `v0.1.0`，标题「钥途 v0.1.0（KeyTour 0.1.0）」，说明与 `CHANGELOG.md` 对应并含致谢与自用免责；
 - [x] 上传构建产物：`KeyTour-0.1.0-debug.apk`（包名 `com.keytour.carkey`、应用名「钥途」，3,730,066 B；附 `SHA256SUMS.txt`）；
 - [x] 推送后实测：仓库页面 HTTP 200、API 返回 `private=false`、Release 资产可下载、下载后校验 SHA-256 一致；
-- [ ] GitHub Actions（模板见 `docs/github-actions-android.yml`）：需在网页 Actions 手动启用或使用含 `workflow` 权限的令牌推送后，确认首次运行通过（单测 + Debug 构建 + 隐私扫描）；
+- [x] GitHub Actions（`.github/workflows/android.yml`）：已推送，push / PR 自动执行隐私扫描 + 单测 + Debug 构建并上传 APK，首次运行结果见仓库 Actions 页面；
 - [x] Issue 模板（bug / feature）与 PR 模板启用，模板中提醒「勿贴敏感信息」。
 
 ## F. 后续路线（Roadmap）

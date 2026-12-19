@@ -94,11 +94,11 @@ keyPassword=******
 
 ## 6. CI
 
-CI 工作流模板位于 `docs/github-actions-android.yml`（因发布令牌不含 `workflow` 权限，未直接放入 `.github/workflows/`）。启用方法：在 GitHub 仓库网页 → Actions → 新建 workflow，粘贴该文件内容并提交；或给令牌授予 `workflow` 权限后将其移动到 `.github/workflows/android.yml`。模板在 push / PR 时执行：
+CI 工作流位于 `.github/workflows/android.yml`，在 push / PR 时自动执行：
 
-1. 安装 JDK 17 与 Android SDK 35；
-2. `./gradlew :jetour-ble:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug`；
-3. 运行 `python tools/privacy_scan.py` 做隐私扫描；
+1. 检出代码、安装 JDK 17 与 Android SDK 35；
+2. 运行 `python3 tools/privacy_scan.py` 做隐私扫描；
+3. `./gradlew :jetour-ble:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug --console=plain`；
 4. 上传测试报告与 Debug APK 为构建产物（artifact）。
 
 CI 不持有任何密钥或签名材料。

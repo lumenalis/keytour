@@ -7,6 +7,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-7CE8C6.svg)](LICENSE)
 ![Android](https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3DDC84.svg)
 ![Kotlin](https://img.shields.io/badge/Kotlin-1.9-7F52FF.svg)
+[![CI](https://github.com/lumenalis/keytour/actions/workflows/android.yml/badge.svg)](https://github.com/lumenalis/keytour/actions/workflows/android.yml)
 
 仓库地址：<https://github.com/lumenalis/keytour> · 下载 APK：<https://github.com/lumenalis/keytour/releases/latest>
 
@@ -154,7 +155,7 @@ android/
 sdk/chery-vehicle-sdk/   车辆 SDK（账号登录、车辆列表、车况、NTSP/STSP 协议、回执票据）
 docs/                    架构、构建、隐私、钥匙材料、开源发布清单
 tools/privacy_scan.py    提交前隐私扫描脚本（无真实数据也可运行）
-.github/                  Issue 模板、PR 模板（CI 工作流模板见 docs/github-actions-android.yml）
+.github/                  Issue 模板、PR 模板、CI 构建工作流（.github/workflows/android.yml）
 ```
 
 详细架构与数据流见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
