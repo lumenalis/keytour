@@ -39,6 +39,26 @@ class JetourVehicleService(private val context:Context):VehicleGateway {
   val row=vehicles().singleOrNull {it.optString("vin")==vin} ?: error("车辆不属于当前账号，请重新登录并选中本车")
   return c().pullOfflineVk(row.getString("vin")).put("vin",vin)
  }
+ /**
+  * 直接经官方云端 STSP 下发单次慢充预约时间窗（`charge_schedule`：enabled=1、repeat=0）。
+  * 不经过任何自建后端；需要当前账号已登录、已保存六位控车密码，且车辆为支持预约充电的 STSP 平台。
+  */
+ @Synchronized override fun submitChargeSchedule(vin:String,startMinute:Int,durationMinutes:Int):CommandResult {
+  check(pending==null) {"请先处理未确认指令，禁止重复发送"}
+  require(startMinute in 0..1439 && durationMinutes in 1..1440) {"预约时间窗参数无效"}
+  val row=vehicles().singleOrNull {it.optString("vin")==vin} ?: error("车辆不属于当前账号")
+  check(row.optString("_jetourPlatform")!="0") {"当前车辆平台暂不支持直接预约充电"}
+  val code=store.read(codeKey(vin)).orEmpty()
+  require(Regex("[0-9]{6}").matches(code)) {"请先在「车辆」页设置捷途六位控车密码"}
+  val model=JetourModelCode.resolve(vin,row) {c().permissions(vin)}
+  val params=JSONObject().put("enabled",1).put("repeat",0).put("start_minute",startMinute).put("duration_minutes",durationMinutes)
+  try {
+   val ticket=c().submitFeature(vin,"charge_schedule",params,model,code,::save)
+   save(ticket)
+  } catch(e:STSPException) {clear();throw e}
+    catch(e:JetourNTSPException) {clear();throw e}
+  return receipt(true)
+ }
  override fun readData(key:String,vin:String,parameters:JSONObject):Any? {require(parameters.length()==0);return when(key){"state"->state(vin);"permissions"->c().permissions(vin);"scenes"->c().scenes(vin);else->error("捷途暂不支持该查询")}}
  override fun submit(action:Action,vin:String,temperature:Int,minutes:Int) {
   require(temperature in 16..30 && minutes in 5..30)
@@ -73,7 +93,7 @@ class JetourVehicleService(private val context:Context):VehicleGateway {
  }
  private fun codeKey(vin:String)="jetour.controlCode."+Hashing.sha256Hex((accountTag()+"|"+vin).toByteArray())
  fun setControlCode(vin:String,code:String?):Boolean {check(vehicles().any {it.optString("vin")==vin});require(code==null || Regex("[0-9]{6}").matches(code));store.write(codeKey(vin),code);DiagnosticLog.current?.record("jetour.control_code.saved",JSONObject().put("configured",code!=null).put("length",code?.length ?: 0));return if(code!=null) pushControlCode(code) else false}
- /** 把同一六位车控密码同步给自建 jetour-car 后端（云控兜底/充电停充用）；只发服务端、不写日志、不回显。 */
+ /** 把同一六位车控密码同步给可选的 jetour-car 自建后端（仅用于解锁/上锁云控兜底；充电停充已直接走官方云端）；只发服务端、不写日志、不回显。 */
  private fun pushControlCode(code:String):Boolean=try {io.github.cherycontrol.jetourble.KeyManager.init(context);val cfg=io.github.cherycontrol.jetourble.KeyManager.config();if(cfg.serverUrl.isBlank()) false else {val r=io.github.cherycontrol.jetourble.CloudClient(cfg.serverUrl,cfg.token).setPcode(code);val ok=r.optBoolean("ok",false)&&r.optInt("httpCode",200) in 200..299;DiagnosticLog.current?.record("jetour.control_code.synced",JSONObject().put("ok",ok));ok}} catch(e:Throwable){DiagnosticLog.current?.record("jetour.control_code.synced",JSONObject().put("ok",false));false}
  override fun receipt(wait:Boolean):CommandResult {val t=pending ?: error("没有待确认指令");check(t.seq.isNotBlank()) {"未取得回执编号，请核实车况，禁止重发"};return (if(wait)c().waitForCommand(t) else c().commandResult(t)).also {if(it.status in setOf("success","failed"))clear()}}
  override fun dismissPending(expected:CommandTicket) {check(pending==expected);clear()}

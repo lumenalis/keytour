@@ -8,6 +8,8 @@
 >
 > 更新发布（2026-12-20）：Release v0.3.0：<https://github.com/lumenalis/keytour/releases/tag/v0.3.0>（默认车图改为第一版自用版捷途山海 T2 车型示意图；点按首页车图或「设置 → 车辆图片」可自定义本机车辆图片并一键恢复默认，修复 jetour 无法进入车辆图片页；APK `KeyTour-0.3.0-debug.apk`，4,381,491 B，MD5 `b297a342465f30cb7be664f1724605e5`，SHA-256 `fcda8316…12986de6`）。
 >
+> 更新发布（2026-12-20）：Release v0.4.0：<https://github.com/lumenalis/keytour/releases/tag/v0.4.0>（充电停充改为直接经官方云端下发慢充预约时间窗 `charge_schedule`，无需自建服务器；新增 `ChargePlanner` 与电池容量/慢充功率/预留电量参数、待确认回执处理；APK `KeyTour-0.4.0-debug.apk`，4,392,383 B，MD5 `7511973e11a193c11a4ce521ada6bfd6`，SHA-256 `8c9229ca…2744e83b`）。
+>
 > 更名记录（2026-12-19）：项目最初暂定名「山行钥匙 / Shanxing Key」（仓库 `shanxing-key`，包名 `com.shanxing.carkey`）；因名称含义不够直观，正式定名为 **「钥途 / KeyTour」**，仓库同步更名为 `keytour`（旧链接由 GitHub 自动跳转），包名改为 `com.keytour.carkey`、Application 类 `KeyTourApp`、布局标识 `com.keytour.carkey.home-layout`；原暂定名仅存在于早期 git 提交历史中，从未作为正式版本对外发布过 APK。
 
 ## A. 代码与素材去个人信息

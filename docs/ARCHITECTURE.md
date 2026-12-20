@@ -55,8 +55,15 @@
 ### 2.3 可选的自建云控后端
 
 - 留空服务地址 = 纯蓝牙模式，应用不会向任何第三方服务器发送请求。
-- 填写后仅用于：BLE 未就绪/失败时的解锁/上锁兜底、`/vk` 获取材料（作为云端领取失败时的备选）、按 SOC 自动停充。
+- 填写后仅用于：BLE 未就绪/失败时的解锁/上锁兜底、`/vk` 获取材料（作为云端领取失败时的备选）。**充电停充不再使用自建后端**（见 2.4）。
 - 后端协议与部署方式不在本仓库范围内，使用者需自行负责其安全性与合法性。
+
+### 2.4 充电停充（官方云端直下慢充时间窗）
+
+1. 使用者在车辆页进入「充电停充」（`ChargeActivity`，由首页传入当前车辆 VIN）：应用通过已登录账号的 `JetourVehicleService.state(vin)` 读取当前 SOC 与充电状态（官方云端）。
+2. `ChargePlanner.plan(socNow, target, settings, nowMinute)` 在本地计算：`rate = 功率(kW) / 容量(kWh) × 100 / 60`（%/分钟），`minutes = ceil((目标 − 当前SOC + 预留%) / rate)`，并把时间窗限制在当天剩余时间内（`limit = 1439 − 当前分钟`，超出则截断到 23:59 并提示，避免 `HHMM` 时刻跨零点回绕）；当前 SOC 已不低于目标时拒绝下发。
+3. 用户确认后 `JetourVehicleService.submitChargeSchedule(vin, startMinute, durationMinutes)` 直接经官方云端 STSP 调用 `JetourSTSPClient.submitFeature(vin, "charge_schedule", {enabled:1, repeat:0, start_minute, duration_minutes}, modelCode, pcode)` 并等待最终回执；与云端遥控共用同一套登录会话、车型代码与六位控车密码（`pcode`），不经过任何自建服务器。
+4. 回执超时或网络中断时保留待确认票据，页面提供「查询原回执 / 仅清除本机记录」，避免重复下发；参数（电池容量/慢充功率/预留电量）只保存在本机 `charge_plan` SharedPreferences。
 
 ---
 

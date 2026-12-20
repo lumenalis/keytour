@@ -2,6 +2,17 @@
 
 本项目遵循语义化版本。日期为发布或提交日期。
 
+## [0.4.0] - 2026-12-20
+
+### 改进
+- **充电停充改为直接经官方云端下发**：不再需要配置自建云控后端地址。App 读取当前 SOC 后，按目标电量、电池容量、慢充功率与预留电量估算所需分钟数，经官方云端 STSP 直接下发单次慢充预约时间窗（`charge_schedule`：`enabled=1`、`repeat=0`、`start_minute=当前时刻`、`duration_minutes=预计分钟数`），到达结束时刻自动停止充电；跨零点时截断到 23:59，过零点后可重新下发。
+- 充电停充页新增电池容量 / 慢充功率 / 预留电量参数（本机保存，默认 45 kWh / 7 kW / 0.5%）、当前充电状态与纯电续航显示；新增待确认指令的「查询原回执 / 仅清除本机记录」处理，超时后不会重复发送。
+- 新增纯函数 `ChargePlanner` 与单测（时间窗估算、跨零点截断、已达标与参数校验）。
+- `VehicleGateway.submitChargeSchedule` 与 `JetourVehicleService.submitChargeSchedule`：需已登录捷途账号与六位控车密码，仅支持 STSP 车型。
+
+### 文档
+- README、PRIVACY、ARCHITECTURE、BUILD、release-notes 更新：自建后端仅保留为可选的解锁/上锁兜底与材料备选；充电停充改用官方云端直下。
+
 ## [0.3.0] - 2026-12-20
 
 ### 新增

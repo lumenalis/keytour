@@ -13,6 +13,8 @@ interface VehicleGateway {
  fun unbindLocalVehicle(vin: String) {error("当前服务不支持移除本地绑定") }
  fun bindAuthorizedVehicle(vin: String) {error("当前服务不支持手动绑定") }
  fun submitChargePlan(vin: String,plan: QQChargePlan) {error("当前服务不支持预约充电") }
+ /** 经官方云端 STSP 直接下发慢充预约时间窗（`charge_schedule`，单次），无需自建后端；返回最终回执。 */
+ fun submitChargeSchedule(vin: String,startMinute: Int,durationMinutes: Int): CommandResult {error("当前服务不支持直接云端预约充电")}
  fun smsSlider(phone: String,slider: io.github.cheryvehiclesdk.SliderSession) {error("当前服务不支持滑块验证")}
  fun sms(phone: String,slider: JSONObject?)
  fun sendDeviceCode(phone: String) {error("当前服务不支持设备验证")}
