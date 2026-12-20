@@ -59,7 +59,7 @@ FAIL_RULES = [
     ("private-key", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----"), "私钥内容"),
     ("lan-ip", re.compile(r"(?<![\d.])(?:192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(?![\d.])"), "内网 IP 地址"),
     ("tailscale", re.compile(r"\b100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}\b|\.ts\.net\b"), "Tailscale 地址"),
-    ("upstream-service", re.compile(r"wf" "sever|jaecoo-apps|drive-smart\.app", re.I), "上游作者的第三方后端域名"),
+    ("upstream-service", re.compile("wf" "sever|jaecoo-apps|drive-smart\\.app", re.I), "上游作者的第三方后端域名"),
     ("upstream-personal", re.compile(r"v\.douyin\.com|douyin\.com|\b1083468881\b|晚风"), "上游作者个人信息/联系方式"),
     ("real-vin", re.compile(r"(?<![A-Za-z0-9])[A-HJ-NPR-Z0-9]{17}(?![A-Za-z0-9])"), "疑似 17 位 VIN（如为合成数据请加入 ALLOWED_VIN）"),
     ("cn-mobile", re.compile(r"(?<![0-9])1[3-9]\d{9}(?![0-9])"), "疑似中国大陆手机号"),

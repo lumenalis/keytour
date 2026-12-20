@@ -50,7 +50,7 @@
 
 - [x] `.gitignore` 忽略 `local.properties`、`*.jks / *.p12 / *.keystore`、`signing.properties`、`vck_vectors.json`、`build/`、`.apk` 等；
 - [x] `tools/privacy_scan.py` 自动扫描（VIN、手机号、GitHub token、内网/Tailscale 地址、长十六进制串、抓包文件、签名文件等）；
-- [x] 人工 grep：`真实VIN片段`、`192.168`、`ts.net`、`100.`、上游在线更新/计算服务的域名、`douyin`、`q10283245` 的个人主页/群号、`gho_` / `github_pat_`；
+- [x] 人工 grep：真实 VIN 片段与底盘号、`192.168`、`ts.net`、`100.`、上游在线更新/计算服务的域名、`douyin`、`q10283245` 的个人主页/群号、`gho_` / `github_pat_`；
 - [x] 检查 APK 内容（`unzip -l` / 解包后扫描 assets、resources、dex 字符串），确认不含真实 VIN、手机号、token、材料、后端地址；
 - [x] 单元测试全部通过（`app` 229 项 + `jetour-ble` 18 项，6 项向量用例按设计跳过）；
 - [x] 使用全新 git 历史（`git init -b main`），不携带自用版任何旧提交。
