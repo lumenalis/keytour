@@ -914,7 +914,7 @@ class MainActivity: Activity() {
             root.addView(telemetry);ui.space(root,12)
         }
         fun addCarStage() {
-            root.addView(StudioCarView(this,provider,car.getString("vin"),snapshot,car=car,onCustomize={openHomeTopLayoutEditor()}),LinearLayout.LayoutParams(-1,ui.dp((resources.configuration.screenHeightDp-590).coerceIn(170,235))))
+            root.addView(StudioCarView(this,provider,car.getString("vin"),snapshot,car=car,onCustomize={openHomeTopLayoutEditor()},onPickImage={openVehicleImage()}),LinearLayout.LayoutParams(-1,ui.dp((resources.configuration.screenHeightDp-590).coerceIn(170,235))))
             ui.label(root,"更新于 "+snapshot.optString("time").ifBlank {"等待上报"},10.5f,ui.secondary).apply {gravity=Gravity.CENTER};ui.space(root,10)
         }
         if(topLayout.carFirst) { addCarStage(); addTelemetryBar() } else { addTelemetryBar(); addCarStage() }
@@ -1056,6 +1056,7 @@ class MainActivity: Activity() {
         entry("蓝牙数字钥匙","BLE 解锁/上锁 · 走近自动解锁 · 可选云控兜底",R.drawable.ic_lock) {startActivity(Intent(this,KeyActivity::class.java).putExtra("vin",car.getString("vin")))}
         entry("充电停充","按目标 SOC 自动停充（需配置自建云控后端）",R.drawable.ic_power) {startActivity(Intent(this,ChargeActivity::class.java))}
         entry("胎压位置","拖动四轮标签对齐车图",R.drawable.ic_car) {overlay=showSheet("胎压位置") {body,_->body.addView(StudioCarView(this,provider,car.getString("vin"),snapshot,true),LinearLayout.LayoutParams(-1,ui.dp(330)));ui.label(body,"拖动标签后自动保存；仅影响本机显示位置。",12f,ui.secondary)}}
+        entry("车辆图片","默认山海 T2 车图 · 可自定义车辆图片",R.drawable.ic_car) {openVehicleImage()}
         if(stsp())entry("STSP 模式与能源","快速冷暖、充电上限与更多已命名功能") {stspFeatures()}
         entry("车辆健康","胎压 · 电量续航 · 电池健康 · 12V · 温度") {overlay=showSheet("车辆健康") {body,_->
             val protocol=mapOf("0" to "ntsp","1" to "dtsp","2" to "stsp","qq" to "qq","zhiyun" to "zhiyun0300")[car.optString("platform")] ?: "ntsp"
@@ -1215,9 +1216,9 @@ class MainActivity: Activity() {
         }
     }
     private fun homeCatalog(): Map<String,String> = linkedMapOf(
-        "identity" to "车辆名称与切换","overview" to "综合车况卡","sticker" to "车辆贴纸","range" to "综合续航","fuel" to "油量","battery" to "动力电池电量","electric_range" to "纯电续航","odometer" to "总里程","average" to "平均油耗","closures" to "门窗与尾箱状态","tyres" to "胎压与胎温","window_status" to "各车窗状态",
+        "identity" to "车辆名称与切换","overview" to "综合车况卡","sticker" to "车辆图片","range" to "综合续航","fuel" to "油量","battery" to "动力电池电量","electric_range" to "纯电续航","odometer" to "总里程","average" to "平均油耗","closures" to "门窗与尾箱状态","tyres" to "胎压与胎温","window_status" to "各车窗状态",
         "lock" to "车锁智能开关","air" to "空调智能开关","engine" to "发动机控制","find" to "鸣笛闪灯","window_close" to "关闭车窗","window_vent" to "车窗通风","window_open" to "打开车窗","climate" to "空调设置入口","tailgate" to "尾门设置入口","location" to "车辆位置入口","trip" to "行程记录入口","seat" to "座椅舒适入口","charge" to "QQ预约充电入口","data" to "车辆数据入口",
-        "legacy_custom" to "原有自定义功能区","custom" to "自定义车控（完整操作库）","refresh" to "刷新车况","settings" to "设置与账号","theme" to "主题与显示","sticker_settings" to "更换车辆贴纸","alias" to "车辆别名","provider" to "切换车辆服务","updates" to "版本与更新","guide" to "操作引导","widgets" to "桌面小组件","shortcuts" to "桌面快捷操作","diagnostics" to "诊断与日志","time" to "车况上报时间","powertrain" to "动力类型"
+        "legacy_custom" to "原有自定义功能区","custom" to "自定义车控（完整操作库）","refresh" to "刷新车况","settings" to "设置与账号","theme" to "主题与显示","sticker_settings" to "更换车辆图片","alias" to "车辆别名","provider" to "切换车辆服务","updates" to "版本与更新","guide" to "操作引导","widgets" to "桌面小组件","shortcuts" to "桌面快捷操作","diagnostics" to "诊断与日志","time" to "车况上报时间","powertrain" to "动力类型"
     ).apply {homeControls(HomeBlock(kind="legacy_custom")).components().forEach {put("control:"+it.id,"独立车控 · "+it.title)};snapshot.keys().asSequence().filter {it.matches(Regex("[A-Za-z][A-Za-z0-9_]{0,70}"))}.sorted().forEach {put("data:"+it,"车况字段 · "+it)}}
     private fun homeBlock(block: HomeBlock,host: LinearLayout) {
         val car=selected ?: return;val platform=car.optString("platform");val enabled=canControl() && homeCanvas?.editing!=true
@@ -1232,7 +1233,7 @@ class MainActivity: Activity() {
             "identity"->entry(carName(car),"VIN 尾号 ${car.optString("vin").takeLast(4)} · 点击切换车辆") {chooseCar()}
             "overview"->capture {hero()}
             "tyres"->{val readings=TyreReading.from(snapshot);if(!getSharedPreferences("appearance",MODE_PRIVATE).getBoolean("showTyres",true)) entry("胎压与胎温","显示已关闭，点按前往主题与显示",R.drawable.ic_info) {startActivity(Intent(this,ThemeSettingsActivity::class.java))} else if(readings.none {it.hasData}) {ui.label(host,"胎压与胎温",16f,ui.white,true);ui.space(host,8);ui.label(host,"车辆暂未上报有效数据",12f,ui.secondary)} else capture {tyres()}}
-            "sticker"->{host.addView(ImageView(this).apply {val image=VehicleStickers.load(this@MainActivity,provider,car.getString("vin"));if(image!=null)setImageBitmap(image) else setImageResource(R.drawable.car_side);scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription="车辆贴纸"},LinearLayout.LayoutParams(-1,ui.dp(120)))}
+            "sticker"->{host.addView(ImageView(this).apply {val image=VehicleStickers.load(this@MainActivity,provider,car.getString("vin"));if(image!=null)setImageBitmap(image) else setImageResource(StudioCarView.defaultImage(provider,ui.light));scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription="车辆图片"},LinearLayout.LayoutParams(-1,ui.dp(120)))}
             "range"->metric(if(VehiclePresentation.electric(car)) VehiclePresentation.range(snapshot) else VehiclePresentation.combinedRange(snapshot),"km","综合续航")
             "fuel"->metric(VehiclePresentation.number(snapshot.opt("oilSurplus"),true),"%","油量")
             "battery"->metric(VehiclePresentation.battery(snapshot),"%","动力电池")
@@ -1262,7 +1263,7 @@ class MainActivity: Activity() {
             "settings"->entry("设置与账号","应用与账号偏好",R.drawable.ic_person) {settings()}
             "provider"->entry("车辆服务",VehicleProviders.title(provider)) {chooseProvider()}
             "alias"->entry("车辆别名",carName(car)) {renameVehicle()}
-            "sticker_settings"->entry("车辆贴纸","导入或恢复车辆图片") {startActivity(Intent(this,VehicleStickerActivity::class.java).putExtra("vin",car.getString("vin")).putExtra("provider",provider).putExtra("name",carName(car)))}
+            "sticker_settings"->entry("车辆图片","默认山海 T2 车图 · 可自定义图片（点按首页车图也可更换）") {openVehicleImage()}
             "updates"->entry("版本与更新","开源版请前往项目仓库获取新版本",R.drawable.ic_download) {openUpdates()}
             "theme"->entry("主题与显示","主题色与胎压单位",R.drawable.ic_info) {startActivity(Intent(this,ThemeSettingsActivity::class.java))}
             "guide"->entry("操作引导","车控与组件使用说明",R.drawable.ic_info) {startActivity(Intent(this,ControlGuideActivity::class.java).putExtra("stsp",stsp()))}
@@ -1714,6 +1715,10 @@ class MainActivity: Activity() {
         startActivity(Intent(this,VehicleMapActivity::class.java).putExtra("vin",car.getString("vin")).putExtra("provider",provider).putExtra("name",carName(car)).putExtra("preview",preview))
     }
     private fun openUpdates() {android.widget.Toast.makeText(this,"开源版已关闭在线更新，请前往项目仓库获取新版本",android.widget.Toast.LENGTH_SHORT).show()}
+    private fun openVehicleImage() {
+        val car=selected ?: return
+        startActivity(Intent(this,VehicleStickerActivity::class.java).putExtra("vin",car.getString("vin")).putExtra("provider",provider).putExtra("name",carName(car)))
+    }
     private fun settings() {
         overlay=showSheet("设置与账号") {body,dialog ->
             profileContent(body,dialog)
@@ -1770,7 +1775,8 @@ class MainActivity: Activity() {
             ui.label(body,"车辆",12f,ui.secondary,true);ui.space(body,8)
             val vehicleSettings=ui.panel(0,ui.card,16)
             vehicleSettings.addView(ui.listRow("车辆服务：捷途汽车","通用开源版固定捷途车控（其他品牌已移除）",R.drawable.ic_car,false) {})
-            if(selected!=null) {ui.line(vehicleSettings,52);vehicleSettings.addView(ui.listRow("车辆别名",selected?.let {carName(it)} ?: "",R.drawable.ic_car) {dialog?.dismiss();renameVehicle()})}
+            if(selected!=null) {ui.line(vehicleSettings,52);vehicleSettings.addView(ui.listRow("车辆别名",selected?.let {carName(it)} ?: "",R.drawable.ic_car) {dialog?.dismiss();renameVehicle()})
+                ui.line(vehicleSettings,52);vehicleSettings.addView(ui.listRow("车辆图片","默认山海 T2 车图 · 可自定义本机图片",R.drawable.ic_car) {dialog?.dismiss();openVehicleImage()})}
             body.addView(vehicleSettings)
             ui.space(body,18)
             ui.label(body,"交互偏好",12f,ui.secondary,true);ui.space(body,8)

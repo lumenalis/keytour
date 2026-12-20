@@ -6,13 +6,15 @@
 >
 > 更新发布（2026-12-20）：Release v0.2.0：<https://github.com/lumenalis/keytour/releases/tag/v0.2.0>（新增应用内「一键领取本车钥匙」与「扫描车机蓝牙」；APK `KeyTour-0.2.0-debug.apk`，3,742,850 B，MD5 `1cc65a2a4a845f13272ecae9413b4ecd`，SHA-256 `cf1da509…0747f9fce`）。
 >
+> 更新发布（2026-12-20）：Release v0.3.0：<https://github.com/lumenalis/keytour/releases/tag/v0.3.0>（默认车图改为第一版自用版捷途山海 T2 车型示意图；点按首页车图或「设置 → 车辆图片」可自定义本机车辆图片并一键恢复默认，修复 jetour 无法进入车辆图片页；APK `KeyTour-0.3.0-debug.apk`，4,381,491 B，MD5 `b297a342465f30cb7be664f1724605e5`，SHA-256 `fcda8316…12986de6`）。
+>
 > 更名记录（2026-12-19）：项目最初暂定名「山行钥匙 / Shanxing Key」（仓库 `shanxing-key`，包名 `com.shanxing.carkey`）；因名称含义不够直观，正式定名为 **「钥途 / KeyTour」**，仓库同步更名为 `keytour`（旧链接由 GitHub 自动跳转），包名改为 `com.keytour.carkey`、Application 类 `KeyTourApp`、布局标识 `com.keytour.carkey.home-layout`；原暂定名仅存在于早期 git 提交历史中，从未作为正式版本对外发布过 APK。
 
 ## A. 代码与素材去个人信息
 
 - [x] **车辆身份**：删除按 VIN 特判的逻辑（`JetourDisplayName` 中不再有固定 VIN）、删除所有真实 VIN；
 - [x] **钥匙材料 / 抓包**：删除 `vck_vectors.json` 及测试中的固定 VIN；`VckProtoTest` 的向量用例缺少文件时自动跳过；
-- [x] **车图素材**：删除作者实车照片 `studio_t2.png`，统一使用上游 MIT 开源车辆矢量图；
+- [x] **车图素材**：v0.1.0 清理时删除了作者实车照片 `studio_t2.png`；v0.3.0 起按作者要求换回**第一版自用版的捷途山海 T2 车型示意图**（透明底黑车，`res/drawable-nodpi/studio_t2.png`，635,797 B）作为默认车图，并开放使用者自定义本机车辆图片；该示意图仅作兼容车型展示，不含 VIN、车牌或任何个人车辆信息，商标与车型形象归权利人所有（见 `THIRD_PARTY_NOTICES.txt` 第 4 节）；
 - [x] **本机配置**：删除 `android/local.properties`、`gradle.properties` 中的本机 JDK 与代理配置、`android/.gradle`、`android/.kotlin`、所有 `build/` 目录；
 - [x] **示例地址与文案**：内网地址示例改为 `http://你的后端地址:8899`；删除「自研 / 山海车控」等个人版本字样；
 - [x] **上游作者个人信息**：删除赞助页、收款人姓名、抖音主页、QQ 群、作者实测库页面与相关单测（`AuthorSupport` / `AuthorSponsorActivity` / `SupporterBoardActivity` / `SupporterFeed` / `SponsorImageProvider` / `VehicleReportsActivity`）；

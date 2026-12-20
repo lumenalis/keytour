@@ -6,12 +6,13 @@ import android.widget.*
 import org.json.JSONObject
 
 /** Local car presentation and wheel anchors only; this view never sends vehicle commands. */
-class StudioCarView(context: Context,provider: String,vin: String,snapshot: JSONObject,calibrating: Boolean=false,car: JSONObject=JSONObject().put("platform",provider),onCustomize: (()->Unit)?=null): FrameLayout(context) {
+class StudioCarView(context: Context,provider: String,vin: String,snapshot: JSONObject,calibrating: Boolean=false,car: JSONObject=JSONObject().put("platform",provider),onCustomize: (()->Unit)?=null,onPickImage: (()->Unit)?=null): FrameLayout(context) {
  private val ui=UiKit(context)
  init {
   background=android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT)
   val prefs=context.getSharedPreferences("studio_wheel_anchors",Context.MODE_PRIVATE)
-  val image=ImageView(context).apply {val custom=VehicleStickers.load(context,provider,vin)?.let {removeStudioBackground(it)};if(custom!=null)setImageBitmap(custom) else setImageResource(if(ui.light) R.drawable.studio_suv_light else R.drawable.studio_suv);scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription="爱车车图"}
+  val image=ImageView(context).apply {val custom=VehicleStickers.load(context,provider,vin)?.let {removeStudioBackground(it)};if(custom!=null)setImageBitmap(custom) else setImageResource(defaultImage(provider,ui.light));scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription=if(!calibrating && onPickImage!=null) "爱车车图，点按更换车辆图片" else "爱车车图"}
+  if(!calibrating && onPickImage!=null) image.setOnClickListener {onPickImage()}
   addView(image,LayoutParams(-1,-1))
   if(!calibrating) {var startX=0f;var startY=0f
    image.setOnTouchListener {_,event->when(event.actionMasked) {
@@ -104,6 +105,8 @@ class StudioCarView(context: Context,provider: String,vin: String,snapshot: JSON
  }
 
  companion object {
+  /** Built-in car artwork: Jetour models default to the Shanhai T2 illustration; other providers fall back to the upstream MIT vector. */
+  fun defaultImage(provider: String,light: Boolean): Int=when {provider=="jetour"->R.drawable.studio_t2;light->R.drawable.studio_suv_light;else->R.drawable.studio_suv}
   /** Keys out uniform studio backgrounds (e.g. #222428 / #EEF1F5 / white) so one custom car photo blends into both Light & Dark themes. */
   fun removeStudioBackground(src: android.graphics.Bitmap): android.graphics.Bitmap {
    val w=src.width;val h=src.height

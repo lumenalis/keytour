@@ -71,6 +71,17 @@ The app icon (钥途 logo: key ring, mountain peak and key blade on a dark-green
 gradient) is an original vector artwork created for this project and is released
 under the MIT License. It contains no manufacturer logo or third-party artwork.
 
+4. Built-in vehicle illustration / 内置车辆示意图
+------------------------------------------------
+The default vehicle illustration bundled in the app (the black Jetour Shanhai T2
+SUV on a transparent background, res/drawable-nodpi/studio_t2.png) comes from the
+author's first self-use build of this project. It is included solely to show the
+compatible vehicle model in the app UI; users may replace it with their own photo,
+which is stored locally only. The illustration is NOT released under the MIT
+License: the vehicle design, model likeness and any related trademarks or imagery
+remain the property of their respective owner (Jetour / Chery and affiliates).
+If you redistribute this project, keep or replace this notice accordingly.
+
 5. Trademarks / 商标
 --------------------
 "捷途" (Jetour), "奇瑞" (Chery) and other vehicle model or brand names are trademarks
@@ -78,8 +89,9 @@ of their respective owners. They are used in this project only in a descriptive,
 nominative sense to indicate compatibility with vehicles the user owns and to refer to
 account/vehicle data that the user themself logs into. This project is unofficial and
 is not affiliated with, endorsed by, or sponsored by any vehicle manufacturer or
-its affiliates. No manufacturer logo, official application artwork, or proprietary
-binary is distributed in this repository or in the released APK.
+its affiliates. No manufacturer logo, official application UI, or proprietary binary
+is distributed in this repository or in the released APK; the only vehicle imagery is
+the built-in model illustration described in section 4.
 
 6. Self-use tool, no warranty / 自用声明
 ----------------------------------------
