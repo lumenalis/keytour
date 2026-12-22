@@ -15,8 +15,8 @@ class AppUpdateTest {
     private val sha = "ab".repeat(32)
 
     private fun manifest(
-        code: Long = 1_000_011L,
-        name: String = "0.6.3",
+        code: Long = 1_000_012L,
+        name: String = "0.6.4",
         pkg: String = "com.keytour.carkey",
         file: String = "upd-0123456789abcdef0123.bin",
         size: Long = 2_000_000L,
@@ -29,9 +29,9 @@ class AppUpdateTest {
         .toString()
 
     @Test fun resolvesNewerOffer() {
-        val offer = UpdateProtocol.resolve(manifest(), 1_000_010L, "com.keytour.carkey")!!
-        assertEquals(1_000_011L, offer.versionCode)
-        assertEquals("0.6.3", offer.versionName)
+        val offer = UpdateProtocol.resolve(manifest(), 1_000_011L, "com.keytour.carkey")!!
+        assertEquals(1_000_012L, offer.versionCode)
+        assertEquals("0.6.4", offer.versionName)
         assertEquals(2_000_000L, offer.size)
         assertEquals(sha, offer.sha256)
         assertEquals("upd-0123456789abcdef0123.bin", offer.file)
@@ -40,8 +40,8 @@ class AppUpdateTest {
     }
 
     @Test fun returnsNullForSameOrOlderVersion() {
-        assertNull(UpdateProtocol.resolve(manifest(), 1_000_011L, "com.keytour.carkey"))
         assertNull(UpdateProtocol.resolve(manifest(), 1_000_012L, "com.keytour.carkey"))
+        assertNull(UpdateProtocol.resolve(manifest(), 1_000_013L, "com.keytour.carkey"))
     }
 
     @Test fun rejectsMalformedManifest() {
@@ -58,8 +58,8 @@ class AppUpdateTest {
             manifest(digest = "abc"),
             manifest(ivValue = Base64.getEncoder().encodeToString(ByteArray(11))),
             manifest(ivValue = "not-base64!!"),
-            manifest(name = "0.6.3 beta"),
-            manifest(name = "0.6.3.4.5"),
+            manifest(name = "0.6.4 beta"),
+            manifest(name = "0.6.4.4.5"),
             manifest(code = -5L),
             manifest(notes = "x".repeat(4001))
         )

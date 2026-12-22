@@ -65,7 +65,7 @@ amapWebServiceHost=https://你的代理域名/_AMapService
 
 未配置时行程轨迹页会提示缺少 Key，不影响其他功能。
 
-### 4.2 正式签名（发布版本可选）
+### 4.2 正式签名与 release 构建（公开发行必需）
 
 Debug APK 直接用 Android 调试签名，无需额外配置。若要构建 `assembleRelease`，需要自备 keystore 并创建本机签名配置文件（默认路径 `~/.android/chery-control-release/signing.properties`，或通过 Gradle 属性 `cherySigningProperties` / 环境变量 `CHERY_SIGNING_PROPERTIES` 指定）：
 
@@ -75,6 +75,15 @@ storePassword=******
 keyAlias=your-alias
 keyPassword=******
 ```
+
+构建公开发行包：
+
+```bash
+./gradlew :app:assembleRelease
+# 产物：android/app/build/outputs/apk/release/app-release.apk（android:debuggable=false）
+```
+
+公开分发请使用 release 产物；debug 包带有 `android:debuggable=true`，仅供本地调试。升级用户需使用同一签名证书，否则系统会拒绝覆盖安装。
 
 `.gitignore` 已忽略 `*.jks`、`*.p12`、`*.keystore`、`signing.properties`。**请勿把签名文件或密码提交到仓库。**
 

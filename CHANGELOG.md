@@ -2,6 +2,20 @@
 
 本项目遵循语义化版本。日期为发布或提交日期。
 
+## [0.6.4] - 2026-12-22
+
+### 安全加固
+- **发行包切换为 release 构建**：`android/app/build.gradle.kts` 的 `release` 构建（`isDebuggable = false`，`isMinifyEnabled = false`）用于公开发行，产物关闭 `android:debuggable`，移除 JDWP 调试与 `adb run-as` 读取应用私有目录的能力；`debug` 构建仅用于本地开发。
+- **保持签名证书不变**：沿用 0.6.3 的签名密钥并导入独立 PKCS12 发行密钥库（随机密码，存于仓库外本机配置），证书 SHA-256 不变，可直接覆盖安装 0.6.3 且保留应用数据与钥匙材料。
+- **更新分发说明**：应用内更新密文的 AES 密钥位于包内，仅作分发混淆；完整性依赖 HTTPS、清单 SHA-256 与系统同签名覆盖安装校验，不再将其描述为安全边界。
+
+### 测试
+- app 50 套件 268 用例、jetour-ble 5 套件 36 用例（6 跳过）全部通过；`AppUpdateTest` 夹具版本更新为 0.6.4 / `1000012`。
+
+### 变更
+- 版本号 `0.6.4`（versionCode `1000012`），内置 `release-notes-0.6.4.txt`；功能与 0.6.3 一致。
+- 公开下载站与 GitHub Release 更新为 release 构建 APK（`KeyTour-0.6.4-release.apk`）；撤回 0.6.3 的 debug 发行包。
+
 ## [0.6.3] - 2026-12-22
 
 ### 修复（朝近解锁「罚站」与状态卡死）

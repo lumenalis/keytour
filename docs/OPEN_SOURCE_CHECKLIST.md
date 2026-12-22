@@ -12,6 +12,8 @@
 >
 > 更新发布（2026-12-22）：Release v0.6.3：<https://github.com/lumenalis/keytour/releases/tag/v0.6.3>（通用版合并 0.5.0–0.6.3：运动传感器自适应扫描、首页按钮全量自选、一键组合全量开放、方向盘加热、App 内更新、靠近解锁提速与状态复位；APK `KeyTour-0.6.3-debug.apk`，4,488,039 B，MD5 `b6d478bb4b37bbf8e89b140c794a5bf4`，SHA-256 `f8ca5725…60478f5`）。
 >
+> 更新发布（2026-12-22）：Release v0.6.4：<https://github.com/lumenalis/keytour/releases/tag/v0.6.4>（发行包由 debug 切换为 release 构建：`android:debuggable=false`、关闭 JDWP/`run-as`；签名证书与 0.6.3 相同，可直接覆盖安装并保留数据；功能与 0.6.3 一致；APK `KeyTour-0.6.4-release.apk`，3,705,936 B，MD5 `2e1d59e64167056c696701a75f71fd23`，SHA-256 `0c33342c…94e6cbfc18`；0.6.3 的 debug 发行包已撤回）。
+>
 > 更名记录（2026-12-19）：项目最初暂定名「山行钥匙 / Shanxing Key」（仓库 `shanxing-key`，包名 `com.shanxing.carkey`）；因名称含义不够直观，正式定名为 **「钥途 / KeyTour」**，仓库同步更名为 `keytour`（旧链接由 GitHub 自动跳转），包名改为 `com.keytour.carkey`、Application 类 `KeyTourApp`、布局标识 `com.keytour.carkey.home-layout`；原暂定名仅存在于早期 git 提交历史中，从未作为正式版本对外发布过 APK。
 
 ## A. 代码与素材去个人信息
