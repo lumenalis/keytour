@@ -87,7 +87,7 @@ class ControlArea(private val activity: Activity,private val key: String,private
    k==ConfiguredControl.QQ_CHARGE_PAGE->"预约与出行"
    k.startsWith("toggle:")->"智能开关（推荐）"
    listOf("appoint","reservation","booking").any {k.contains(it)} || k=="ota_upgrade_plan"->"预约与出行"
-   listOf("air","seat","heat","cool","defrost","fridge","refrigerator","pet_mode").any {k.contains(it,true)}->"空调与舒适"
+   k=="steering_wheel_control" || listOf("air","seat","heat","cool","defrost","fridge","refrigerator","pet_mode").any {k.contains(it,true)}->"空调与舒适"
    listOf("engine","charge","charging","battery","voltage","START","STOP").any {k.contains(it)}->"动力与充电"
    listOf("find","FIND","sentinel","theft","light","eagle").any {k.contains(it)}->"寻车与安防"
    k.startsWith("basic:") || k.startsWith("zhiyun:") || listOf("lock","window","roof","tailgate","trunk","glove").any {k.contains(it)}->"车门与车窗"
@@ -108,7 +108,8 @@ class ControlArea(private val activity: Activity,private val key: String,private
    if(available.isEmpty()) {Toast.makeText(activity,"当前车辆没有可用的天窗或尾门预设",Toast.LENGTH_SHORT).show();return@setNeutralButton}
    AlertDialog.Builder(activity).setTitle("常用预设").setItems(available.map {it.title}.toTypedArray()) {_,i->configure(available[i].copy(row=load().maxOfOrNull {it.row+it.height} ?: 0))}.setNegativeButton("关闭",null).show()
   }.create()
-  list.setOnItemClickListener {_,_,index,_->if(searching) {val key=visible[index];dialog.dismiss();configure(ConfiguredControl(title=options.getValue(key),action=key,row=load().maxOfOrNull {it.row+it.height} ?: 0))} else {val choices=groups.getValue(visible[index]);AlertDialog.Builder(activity).setTitle(visible[index]).setItems(choices.map {options.getValue(it)}.toTypedArray()) {_,i->dialog.dismiss();configure(ConfiguredControl(title=options.getValue(choices[i]),action=choices[i],row=load().maxOfOrNull {it.row+it.height} ?: 0))}.show()}}
+  fun initialParams(action: String)=if(action=="steering_wheel_control") JSONObject().put("controlType","1") else JSONObject()
+  list.setOnItemClickListener {_,_,index,_->if(searching) {val key=visible[index];dialog.dismiss();configure(ConfiguredControl(title=options.getValue(key),action=key,parameters=initialParams(key),row=load().maxOfOrNull {it.row+it.height} ?: 0))} else {val choices=groups.getValue(visible[index]);AlertDialog.Builder(activity).setTitle(visible[index]).setItems(choices.map {options.getValue(it)}.toTypedArray()) {_,i->dialog.dismiss();configure(ConfiguredControl(title=options.getValue(choices[i]),action=choices[i],parameters=initialParams(choices[i]),row=load().maxOfOrNull {it.row+it.height} ?: 0))}.show()}}
   search.addTextChangedListener(object:android.text.TextWatcher {override fun beforeTextChanged(t:CharSequence?,start:Int,count:Int,after:Int){};override fun onTextChanged(t:CharSequence?,start:Int,before:Int,count:Int)=update();override fun afterTextChanged(t:android.text.Editable?) {}});update();dialog.show()
 
  }
@@ -122,14 +123,15 @@ class ControlArea(private val activity: Activity,private val key: String,private
   val spec=STSPFeatureOptions.spec(item.action) ?: ControlCatalog.all().optJSONObject(item.action)
   if(STSPFeatureOptions.feature(item.action)!=null)ui.label(body,STSPFeatureOptions.hint(item.action),12f,ui.orange)
   val parameterReaders=linkedMapOf<String,()->Any?>()
-  val labels=mapOf("airControlType" to "空调开关（1 开启 / 0 关闭）","temperature" to "温度（℃）","times" to "持续时间（分钟）","controlType" to "控制方式","airType" to "空调类型")
+  val labels=mapOf("airControlType" to "空调开关（1 开启 / 0 关闭）","temperature" to "温度（℃）","times" to "持续时间（分钟）","controlType" to "控制方式","airType" to "空调类型","level" to "档位")
   spec?.getJSONObject("fields")?.let {fields->fields.keys().forEach {k->
    if((item.action=="seat" && (k!="times" && k !in ControlParameterOptions.seatKeys(platform))) || spec.optJSONObject("constants")?.has(k)==true || (platform=="2" && k !in ConfiguredControl.stspFields(item.action))) return@forEach
    val definition=fields.getJSONObject(k);val named=ControlParameterOptions.choices(item.action,k);val options=named?.let {JSONArray(it.map {p->p.first})} ?: definition.optJSONArray("enum")
    ui.label(body,(ControlParameterOptions.label(k) ?: labels[k] ?: mapOf("enabled" to "开关","soc" to "充电上限","mode" to "灯效方案","lockType" to "车锁开关","skylightType" to "天窗类型")[k] ?: k)+(if(definition.optBoolean("required")) " *" else "（选填）"),12f,ui.secondary)
    if(options!=null) {
-    val values=listOf("")+(0 until options.length()).map {options.getString(it)}
-    val spinner=Spinner(activity).apply {adapter=ui.spinnerAdapter(values.map {v->if(v.isEmpty())"不设置" else named?.find {it.first==v}?.second ?: v});setSelection(values.indexOf(item.parameters.optString(k)).coerceAtLeast(0))};body.addView(spinner)
+    val required=definition.optBoolean("required")
+    val values=(if(required) emptyList() else listOf(""))+(0 until options.length()).map {options.getString(it)}
+    val spinner=Spinner(activity).apply {adapter=ui.spinnerAdapter(values.map {v->if(v.isEmpty())"不设置" else named?.find {it.first==v}?.second ?: v});setSelection(values.indexOf(item.parameters.opt(k)?.toString()).coerceAtLeast(0))};body.addView(spinner)
     parameterReaders[k]={values[spinner.selectedItemPosition].takeIf {it.isNotEmpty()}?.let {if(definition.getString("type")=="integer") it.toLong() else it}}
    } else {
     val input=EditText(activity).apply {setText(item.parameters.opt(k)?.toString().orEmpty());if(definition.getString("type")=="integer") inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_SIGNED};body.addView(input)

@@ -112,8 +112,14 @@ class WidgetConfigureActivity: Activity() {
      check(WidgetStore.currentAccount(this)==account && provider==bindingProvider) {"登录账号已变化，请重新配置"}
      check(VehicleWidgetProvider.owns(this,widgetId))
      WidgetStore(this).save(WidgetRecord(widgetId,UUID.randomUUID().toString(),UUID.randomUUID().toString(),car.getString("vin"),car.optString("vehicleName").ifBlank {"我的爱车"},account,t,m,snapshot=if(old?.vin==car.getString("vin") && old.account==account && old.provider==bindingProvider) JSONObject(old.snapshot.toString()) else JSONObject(),status="组件配置已更新",provider=bindingProvider,layoutCode=customization.first,sticker=customization.second,stickerCode=customization.third,backgroundOpacity=opacity,designCode=appearance))
-     if(WidgetFollow.target(this)==null) WidgetFollow.sync(this,JSONObject().put("provider",bindingProvider).put("account",account).put("vin",car.getString("vin")).put("name",car.optString("vehicleName").ifBlank {"我的爱车"}).put("car",JSONObject(car.toString())))
-     runOnUiThread {if(!isDestroyed) {WidgetFollow.apply(this);WidgetRefreshSchedule.ensure(this);VehicleWidgetProvider.render(this,widgetId);setResult(RESULT_OK,Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,widgetId));finish()}}
+     val follow=WidgetFollow.target(this)
+     if(follow==null || follow.optString("provider")!=bindingProvider || follow.optString("account")!=account || follow.optString("vin")!=car.getString("vin"))
+      WidgetFollow.sync(this,JSONObject().put("provider",bindingProvider).put("account",account).put("vin",car.getString("vin")).put("name",car.optString("vehicleName").ifBlank {"我的爱车"}).put("car",JSONObject(car.toString())).put("temperature",t).put("minutes",m))
+     runOnUiThread {if(!isDestroyed) {
+      val rendered=runCatching {WidgetFollow.apply(this);WidgetRefreshSchedule.ensure(this);VehicleWidgetProvider.render(this,widgetId)}
+      rendered.onSuccess {setResult(RESULT_OK,Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,widgetId));finish()}
+      rendered.onFailure {saving=false;save.isEnabled=true;save.text="重新保存到桌面";saveError.text="配置已写入，但组件刷新失败："+(it.message ?: it.javaClass.simpleName);saveError.visibility=View.VISIBLE}
+     }}
     } catch(e: Exception) {runOnUiThread {if(!isDestroyed) {saving=false;save.isEnabled=true;save.text="保存到桌面";saveError.text=VehicleService.message(e);saveError.visibility=View.VISIBLE}}}
    }
   }

@@ -19,6 +19,17 @@ class HomeQuickActionTest {
   assertThrows(IllegalArgumentException::class.java) {HomeQuickAction.decode(JSONArray(listOf(e.json(),e.json())).toString())}
   assertThrows(IllegalArgumentException::class.java) {HomeQuickAction.decode(JSONArray((1..5).map {entry().json()}).toString())}
  }
+ @Test fun jetourShortcutsValidateAndRecommendForPlatformTwo() {
+  val j=entry("jetour");assertEquals(j,HomeQuickAction.parse(j.json()))
+  val air=j.copy(action=Action.AIR_ON,temperature=25,minutes=15);assertEquals(air,HomeQuickAction.parse(air.json()))
+  assertThrows(IllegalArgumentException::class.java) {air.copy(minutes=31).validate()}
+  val car=JSONObject().put("vin",j.vin).put("platform","2").put("_provider","jetour").put("vehicleName","山海 T2")
+  assertTrue(air.matches("jetour",j.account,car))
+  val recommended=HomeQuickActions.recommendedFor(listOf(car),"jetour",j.account)
+  assertEquals(listOf(Action.LOCK,Action.AIR_ON,Action.FIND,Action.CLOSE),recommended.map {it.action})
+  assertTrue(recommended.all {it.provider=="jetour" && it.minutes==10})
+  assertTrue(recommended.all {runCatching {it.validate()}.isSuccess})
+ }
  @Test fun oldElectricEngineShortcutCannotMatchFreshVehicle() {
   val e=entry().copy(action=Action.START)
   assertFalse(e.matches(e.provider,e.account,JSONObject().put("vin",e.vin).put("platform",0).put("powerType",1)))

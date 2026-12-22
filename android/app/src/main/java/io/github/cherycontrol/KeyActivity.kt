@@ -101,6 +101,11 @@ class KeyActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             need.add(Manifest.permission.POST_NOTIFICATIONS)
         }
+        // 身体活动权限（Android 10+）：仅用于低功耗待机时判断「在走动 / 静止」来调整蓝牙扫描间隔；
+        // 拒绝也不影响钥匙功能（自动回退低频加速度计或默认间隔）
+        if (Build.VERSION.SDK_INT >= 29 && checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION) != PackageManager.PERMISSION_GRANTED) {
+            need.add(Manifest.permission.ACTIVITY_RECOGNITION)
+        }
         if (need.isNotEmpty()) {
             try { requestPermissions(need.toTypedArray(), 10) } catch (_: Throwable) {}
         }
@@ -264,7 +269,7 @@ class KeyActivity : Activity() {
             })
             auto.addView(r)
         }
-        switchRow("走近自动解锁", "RSSI 均值 ≥ ${cfg.nearRssi}（阈值可在设置修改）", cfg.autoUnlock) { v ->
+        switchRow("走近自动解锁", "RSSI 快均值 ≥ ${cfg.nearRssi}（阈值可在设置修改）", cfg.autoUnlock) { v ->
             KeyManager.config().autoUnlock = v
             if (v) KeyManager.config().autoEnabled = true
         }
@@ -569,7 +574,7 @@ class KeyActivity : Activity() {
             val fMac = field("车机蓝牙 MAC", cfg.bleMac)
             body.addView(fMac)
             ui.space(body, 4)
-            ui.label(body, "无感阈值（dBm，负数越接近 0 信号越强）：走近均值 ≥ 近阈值且连续 2 次确认 → 自动解锁；远离均值 ≤ 远阈值且连续 2 次确认 → 自动上锁。默认 -68 / -84；近阈值调小（如 -72）解锁更远，远阈值调小（如 -88）上锁更晚", 12f, ui.secondary)
+            ui.label(body, "无感阈值（dBm，负数越接近 0 信号越强）：走近用约 0.8 秒快均值 ≥ 近阈值且连续 2 个样本确认 → 自动解锁；远离用均值 ≤ 远阈值连续约 1.2 秒确认 → 自动上锁。默认 -74 / -84；近阈值调小（如 -78）解锁更远，远阈值调小（如 -88）上锁更晚", 12f, ui.secondary)
             ui.space(body, 6)
             val thresholds = ui.row()
             val fNear = field("近阈值", cfg.nearRssi.toString(), true)

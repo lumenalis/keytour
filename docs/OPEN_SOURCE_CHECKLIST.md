@@ -10,6 +10,8 @@
 >
 > 更新发布（2026-12-20）：Release v0.4.0：<https://github.com/lumenalis/keytour/releases/tag/v0.4.0>（充电停充改为直接经官方云端下发慢充预约时间窗 `charge_schedule`，无需自建服务器；新增 `ChargePlanner` 与电池容量/慢充功率/预留电量参数、待确认回执处理；APK `KeyTour-0.4.0-debug.apk`，4,392,383 B，MD5 `7511973e11a193c11a4ce521ada6bfd6`，SHA-256 `8c9229ca…2744e83b`）。
 >
+> 更新发布（2026-12-22）：Release v0.6.3：<https://github.com/lumenalis/keytour/releases/tag/v0.6.3>（通用版合并 0.5.0–0.6.3：运动传感器自适应扫描、首页按钮全量自选、一键组合全量开放、方向盘加热、App 内更新、靠近解锁提速与状态复位；APK `KeyTour-0.6.3-debug.apk`，4,488,039 B，MD5 `b6d478bb4b37bbf8e89b140c794a5bf4`，SHA-256 `f8ca5725…60478f5`）。
+>
 > 更名记录（2026-12-19）：项目最初暂定名「山行钥匙 / Shanxing Key」（仓库 `shanxing-key`，包名 `com.shanxing.carkey`）；因名称含义不够直观，正式定名为 **「钥途 / KeyTour」**，仓库同步更名为 `keytour`（旧链接由 GitHub 自动跳转），包名改为 `com.keytour.carkey`、Application 类 `KeyTourApp`、布局标识 `com.keytour.carkey.home-layout`；原暂定名仅存在于早期 git 提交历史中，从未作为正式版本对外发布过 APK。
 
 ## A. 代码与素材去个人信息
@@ -22,7 +24,7 @@
 - [x] **上游作者个人信息**：删除赞助页、收款人姓名、抖音主页、QQ 群、作者实测库页面与相关单测（`AuthorSupport` / `AuthorSponsorActivity` / `SupporterBoardActivity` / `SupporterFeed` / `SponsorImageProvider` / `VehicleReportsActivity`）；
 - [x] **第三方后端依赖**：删除应用内在线更新（上游作者的部署域名）与工程模式密码在线计算（上游接入的第三方计算服务，会把 VIN 发给第三方），并将 `AppUpdateProtocol.digest` 提取为本地工具 `Hashing.sha256Hex`；
 - [x] **标识符**：布局格式标识由上游域名前缀改为 `com.keytour.carkey.home-layout`；包名改为 `com.keytour.carkey`；应用名「钥途」；原创矢量图标；
-- [x] **权限精简**：移除已不用的 `REQUEST_INSTALL_PACKAGES` 与 QQ 群跳转 `queries`；
+- [x] **权限精简**：移除 QQ 群跳转 `queries`；`REQUEST_INSTALL_PACKAGES` 在 0.6.2 自建应用内更新时重新引入，仅用于把校验通过的更新包交给系统安装器（需使用者授权，不会静默安装）；
 - [x] **品牌声明**：仅在兼容说明与必要文案中保留「捷途」；删除一切官方素材与「官方合作」暗示。
 
 ## B. 通用化改造
@@ -81,7 +83,7 @@ git push -u origin main
 
 ## F. 后续路线（Roadmap）
 
-- [ ] **首次靠近延迟优化**（见 `docs/ARCHITECTURE.md` 第 6 节）：亮屏即触发窗口扫描、握手 `CONNECTION_PRIORITY_HIGH`、RSSI 均值预热、车旁降采样而非断开——均需实车验证；
+- [x] **首次靠近延迟优化**（0.6.3 落地）：每来一个 RSSI 样本实时判定（走近约 0.8 秒截尾快均值 + 连续 2 个样本确认，远离 20 点慢均值 + 连续 12 个样本）、握手阶段预热采样、就绪后立即发送首个 O 位置包、握手单步超时重发与建链看门狗、重连退避与扫描间隔缩短、建链窗口短暂唤醒锁、自动上锁失败/断链重连状态复位（见 `docs/ARCHITECTURE.md` 第 6 节）；
 - [ ] 更多捷途车型/年款的兼容性反馈与适配（欢迎附脱敏后的日志与车型年款）；
 - [ ] 界面与文案打磨、无障碍支持；
 - [ ] 签名 Release 构建与可复现构建说明；

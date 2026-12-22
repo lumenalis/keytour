@@ -9,9 +9,9 @@ import android.net.Uri
 import android.widget.RemoteViews
 
 open class VehicleWidgetProvider: AppWidgetProvider() {
- override fun onUpdate(c: Context,m: AppWidgetManager,ids: IntArray) {WidgetRefreshSchedule.ensure(c);ids.forEach {render(c,it)}}
+ override fun onUpdate(c: Context,m: AppWidgetManager,ids: IntArray) {runCatching {WidgetRefreshSchedule.ensure(c)};ids.forEach {runCatching {render(c,it)}}}
  override fun onAppWidgetOptionsChanged(c: Context,m: AppWidgetManager,id: Int,options: Bundle) {render(c,id)}
- override fun onDeleted(c: Context,ids: IntArray) {ids.forEach {WidgetStore(c).remove(it)};WidgetRefreshSchedule.ensure(c)}
+ override fun onDeleted(c: Context,ids: IntArray) {ids.forEach {runCatching {WidgetStore(c).remove(it)}};runCatching {WidgetRefreshSchedule.ensure(c)}}
  companion object {
   val buttons=mapOf("LOCK" to R.id.widget_LOCK,"AIR" to R.id.widget_AIR,"ENGINE" to R.id.widget_ENGINE,"FIND" to R.id.widget_FIND,"CLOSE" to R.id.widget_CLOSE,"VENT" to R.id.widget_VENT,"REFRESH" to R.id.widget_refresh,"RECEIPT" to R.id.widget_receipt)
   val providers=listOf(VehicleWidgetProvider::class.java,VehicleSmallWidgetProvider::class.java,VehicleWideWidgetProvider::class.java)
@@ -47,10 +47,11 @@ open class VehicleWidgetProvider: AppWidgetProvider() {
    val size=previewSize ?: dimensions(c,id,style)
    var layoutError=""
    val all=try {if(legacy) WidgetCustomization.defaults(style).filter {WidgetCustomization.available(it,r?.provider ?: "chery")} else WidgetCustomization.parse(r!!.layoutCode,"full")} catch(_: Exception) {layoutError="布局码无效，请点击标题重新配置";emptyList()}
-   val plan=design.plan(style,all.size,size.first,size.second)
-   val selected=all.take(if(customized) plan.capacity else WidgetCustomization.capacity(style))
+   val capPlan=design.plan(style,all.size,size.first,size.second)
+   val selected=all.take(if(customized) capPlan.capacity else WidgetCustomization.capacity(style))
    if(all.size>selected.size) layoutError="仅显示前 ${selected.size}/${all.size} 项，请拉大组件"
-   val dense=style=="full" && selected.size>6
+   val plan=design.plan(style,selected.size,size.first,size.second)
+   val dense=style=="full" && selected.isNotEmpty() && (selected.size>6 || !plan.showHero)
    val v=RemoteViews(c.packageName,R.layout.widget_dynamic)
    val opacity=(r?.backgroundOpacity ?: 100).coerceIn(0,100)
    val base=design.backgroundRGB()

@@ -8,7 +8,7 @@ import java.util.UUID
 data class HomeQuickAction(val id: String=UUID.randomUUID().toString(),val title: String,val provider: String,val account: String,val vin: String,val vehicleName: String,val action: Action,val temperature: Int=24,val minutes: Int=10) {
  fun validate() {
   require(UUID.fromString(id).toString()==id && title.isNotBlank() && title.length<=30)
-  require(provider in listOf("chery","zhiyun","qq") && Regex(if(provider in setOf("zhiyun","qq")) "$provider:[a-f0-9]{64}" else "[a-f0-9]{64}").matches(account) && Regex("[A-HJ-NPR-Z0-9]{17}").matches(vin))
+  require(provider in listOf("chery","zhiyun","qq","jetour") && Regex(if(provider in setOf("zhiyun","qq")) "$provider:[a-f0-9]{64}" else "[a-f0-9]{64}").matches(account) && Regex("[A-HJ-NPR-Z0-9]{17}").matches(vin))
   require(vehicleName.length<=100 && temperature in 16..30 && minutes in 5..30)
   require(!(provider=="zhiyun" && action in listOf(Action.TAIL_OPEN,Action.TAIL_CLOSE)))
   require(provider!="qq" || (action in QQVehicleService.actions.keys && (action!=Action.AIR_ON || (temperature==25 && minutes==5))))

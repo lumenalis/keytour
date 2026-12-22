@@ -39,9 +39,13 @@ data class WidgetDesign(
   val reserve=24+32+16+3+(if(metrics.isEmpty()) 0 else 28)+(if(stickerPosition in setOf("above","below")) 48 else 0)
   val minHeight=rowHeight()+4
   val rowCount=if(count==0) 0 else (count+cols-1)/cols
-  val available=(height-reserve).coerceAtLeast(0)
+  val baseAvailable=(height-reserve).coerceAtLeast(0)
+  // 4×3 卡片在按钮较多时优先保留按钮区：空间不足以同时容纳车况主区(64dp)与按钮时隐藏主区，避免最后一行被裁切。
+  val heroWanted=style=="full" && count in 1..6
+  val showHero=heroWanted && baseAvailable>=rowCount*minHeight+64
+  val available=if(showHero) (baseAvailable-64).coerceAtLeast(0) else baseAvailable
   val fits=count<=WidgetCustomization.capacity(style) && (count==0 || available>=rowCount*minHeight)
-  return WidgetPlan(cols,rowCount,fits,(available/minHeight*cols).coerceAtMost(WidgetCustomization.capacity(style)),columns!=0 && cols!=columns)
+  return WidgetPlan(cols,rowCount,fits,(available/minHeight*cols).coerceAtMost(WidgetCustomization.capacity(style)),columns!=0 && cols!=columns,showHero)
  }
  companion object {
   val colors=linkedMapOf("forest" to 0xff141e1c.toInt(),"slate" to 0xff222936.toInt(),"blue" to 0xff14263d.toInt(),"warm" to 0xff35271e.toInt())
@@ -63,7 +67,7 @@ data class WidgetDesign(
   }
  }
 }
-data class WidgetPlan(val columns: Int,val rows: Int,val fits: Boolean,val capacity: Int,val adjusted: Boolean)
+data class WidgetPlan(val columns: Int,val rows: Int,val fits: Boolean,val capacity: Int,val adjusted: Boolean,val showHero: Boolean=true)
 
 data class WidgetTemplate(val layout: String,val design: WidgetDesign,val opacity: Int=100,val sticker: String="auto",val stickerCode: String="") {
  fun encode(): String {
@@ -79,11 +83,14 @@ data class WidgetTemplate(val layout: String,val design: WidgetDesign,val opacit
    val j=JSONObject(text.removePrefix("chery-widget-v1:"));require(j.keys().asSequence().all {it in setOf("layout","design","opacity","sticker","stickerCode")}) {"模板包含非外观字段"}
    return WidgetTemplate(j.getString("layout"),WidgetDesign.parse(j.getJSONObject("design").toString()),j.getInt("opacity"),j.getString("sticker"),j.optString("stickerCode")).validate()
   }
-  fun presets(style: String)=linkedMapOf(
-   "快捷车控" to WidgetTemplate(WidgetCustomization.encode(WidgetCustomization.defaults(style)),WidgetDesign.defaults(style)),
-   "极简透明" to WidgetTemplate("toggleLock,toggleAir",WidgetDesign.defaults(style).copy(buttonOpacity=25),0,"none"),
-   "爱车状态" to WidgetTemplate("toggleLock,toggleAir",WidgetDesign.defaults(style).copy(metrics=listOf("range","lock"),stickerPosition="header"),90,"suv"),
-   "纯展示卡片" to WidgetTemplate("-",WidgetDesign.defaults(style).copy(metrics=listOf("range","oil","battery")),75,"suv")
-  )
+  fun presets(style: String,provider: String?=null): Map<String,WidgetTemplate> {
+   fun layout(keys: List<String>)=WidgetCustomization.encode(if(provider==null) keys else keys.filter {WidgetCustomization.available(it,provider)})
+   return linkedMapOf(
+    "快捷车控" to WidgetTemplate(layout(WidgetCustomization.defaults(style)),WidgetDesign.defaults(style)),
+    "极简透明" to WidgetTemplate(layout(listOf("toggleLock","toggleAir")),WidgetDesign.defaults(style).copy(buttonOpacity=25),0,"none"),
+    "爱车状态" to WidgetTemplate(layout(listOf("toggleLock","toggleAir")),WidgetDesign.defaults(style).copy(metrics=listOf("range","lock"),stickerPosition="header"),90,"suv"),
+    "纯展示卡片" to WidgetTemplate("-",WidgetDesign.defaults(style).copy(metrics=listOf("range","oil","battery")),75,"suv")
+   )
+  }
  }
 }

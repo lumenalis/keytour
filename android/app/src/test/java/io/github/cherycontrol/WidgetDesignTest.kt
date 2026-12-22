@@ -25,6 +25,14 @@ class WidgetDesignTest {
   assertTrue(normal.fits);assertEquals(2,normal.columns)
   assertTrue(WidgetDesign.defaults("full").plan("full",6,350,300).fits)
  }
+ @Test fun fullWidgetDropsHeroBeforeClippingButtonsAndTightSizesStillSave() {
+  val tall=WidgetDesign.defaults("full").plan("full",4,350,300)
+  assertTrue(tall.fits);assertTrue(tall.showHero)
+  val tight=WidgetDesign.defaults("full").plan("full",4,350,200)
+  assertTrue(tight.fits);assertFalse(tight.showHero);assertEquals(4,tight.capacity.coerceAtMost(4))
+  val tiny=WidgetDesign.defaults("small").plan("small",4,120,90)
+  assertFalse(tiny.fits)
+ }
  @Test fun oldRecordKeepsEmptyDesignAndPeerKeepsIndependentDesign() {
   val old=WidgetRecord(1,"r","t","LVTDEMA1234567890","爱车","account")
   val json=JSONObject(old.json()).apply {remove("design")}

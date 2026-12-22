@@ -23,6 +23,7 @@ import android.graphics.drawable.Icon
  */
 class JetourKeyService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
+    private var lockLong = false
     private val main = Handler(Looper.getMainLooper())
 
     private val observer = object : KeyManager.Observer {
@@ -80,20 +81,47 @@ class JetourKeyService : Service() {
     // ======================= CPU 唤醒锁（仅会话期间持有） =======================
 
     private fun syncWakeLock() {
-        if (KeyManager.state == "READY") acquireWakeLock() else releaseWakeLock()
+        when (KeyManager.state) {
+            "READY" -> acquireWakeLock()
+            // 建链/重连窗口：短暂持锁，防止息屏后 postDelayed 重连定时器被系统休眠拖延数秒到几十秒
+            "DISCONNECTED", "ERROR", "SCANNING", "CONNECTING", "DISCOVERING", "HANDSHAKING" -> holdLinkWake()
+            else -> releaseWakeLock()
+        }
     }
 
     private fun acquireWakeLock() {
-        if (wakeLock?.isHeld == true) return
+        if (wakeLock?.isHeld == true) {
+            if (lockLong) return
+            releaseWakeLock()
+        }
         try {
             val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
             wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "jetour-ble:key").apply {
                 setReferenceCounted(false)
                 acquire(WAKE_TIMEOUT_MS)
             }
+            lockLong = true
             main.removeCallbacks(renewWake)
             main.postDelayed(renewWake, WAKE_RENEW_MS)
             KeyManager.addLog("🔋 会话已就绪：持有 CPU 唤醒锁（断开/待机即释放）")
+        } catch (_: Throwable) {}
+    }
+
+    /** 建链/重连窗口短暂持锁（[LINK_WAKE_MS] 自动过期）；重连定时器到点时 CPU 不会睡着。 */
+    private fun holdLinkWake() {
+        if (wakeLock?.isHeld == true) {
+            if (!lockLong) return
+            releaseWakeLock()
+        }
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "jetour-ble:key-link").apply {
+                setReferenceCounted(false)
+                acquire(LINK_WAKE_MS)
+            }
+            lockLong = false
+            main.removeCallbacks(renewWake)
+            KeyManager.addLog("🔋 重连/建链窗口：短暂持有 CPU 唤醒锁（${LINK_WAKE_MS / 1000}s，自动释放）")
         } catch (_: Throwable) {}
     }
 
@@ -101,6 +129,7 @@ class JetourKeyService : Service() {
         main.removeCallbacks(renewWake)
         try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Throwable) {}
         wakeLock = null
+        lockLong = false
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -168,6 +197,7 @@ class JetourKeyService : Service() {
         const val ACTION_STOP = "io.github.cherycontrol.jetourble.STOP"
         private const val WAKE_TIMEOUT_MS = 12 * 60 * 60 * 1000L
         private const val WAKE_RENEW_MS = 10 * 60 * 60 * 1000L
+        private const val LINK_WAKE_MS = 10_000L
 
         fun start(context: Context) {
             val i = Intent(context, JetourKeyService::class.java).setAction(ACTION_START)

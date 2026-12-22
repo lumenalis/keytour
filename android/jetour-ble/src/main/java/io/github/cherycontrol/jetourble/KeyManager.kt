@@ -35,6 +35,7 @@ object KeyManager {
     private val logLock = Any()
     private val fmt = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
 
+    private const val AUTO_UNLOCK_RETRY_MS = 2_500L
     private var app: Context? = null
     private var cfg: BleConfig? = null
     private var secure: SecurePrefs? = null
@@ -48,7 +49,10 @@ object KeyManager {
     private var farSince = 0L                        // 已锁车 + RSSI 持续远距的起始时间
     @Volatile private var linkGen = 0
     private var lastAutoAt = 0L
-    private var autoNear = false
+    private var autoState = AutoRecovery.State()
+    // 自动解锁失败后 2.5 秒重试（不必等满整段冷却）；自动上锁失败仍按冷却间隔重试
+    private val unlockFailRetryAt = java.util.concurrent.atomic.AtomicLong(0L)
+    @Volatile private var fastAvg: Double = 0.0
     private var nearStreak = 0
     private var farStreak = 0
     private val observers = CopyOnWriteArrayList<Observer>()
@@ -110,7 +114,7 @@ object KeyManager {
         val ts = fmt.format(Date())
         synchronized(logLock) {
             logs.addLast("$ts  $line")
-            while (logs.size > 500) logs.removeFirst()
+            while (logs.size > 1500) logs.removeFirst()
         }
     }
 
@@ -119,6 +123,16 @@ object KeyManager {
 
     private fun setState(s: String, d: String) {
         state = s; detail = d; notifyObservers()
+    }
+
+    /** 更新无感状态机，并同步公开的 autoLockState（供 UI / 云控兜底判断）。 */
+    private fun updateAuto(s: AutoRecovery.State) {
+        autoState = s
+        autoLockState = s.autoLockState
+    }
+
+    private fun onMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) block() else main.post(block)
     }
 
     // ======================= 钥匙材料（服务端 /vk） =======================
@@ -174,7 +188,7 @@ object KeyManager {
         reconnectPending.set(false)
         preferLowPower = false
         farSince = 0L
-        autoLockState = "unknown"; autoNear = false; nearStreak = 0; farStreak = 0
+        updateAuto(AutoRecovery.State()); fastAvg = 0.0; nearStreak = 0; farStreak = 0
         driveMode = false
         launch(ex, authOnly)
     }
@@ -185,6 +199,12 @@ object KeyManager {
         client = null
         try { old?.release() } catch (_: Throwable) {}
         reconnectPending.set(false)
+        if (autoState != AutoRecovery.State()) {
+            val before = autoState
+            updateAuto(AutoRecovery.onLinkReset(before))
+            nearStreak = 0; farStreak = 0; lastAutoAt = 0L; unlockFailRetryAt.set(0L)
+            if (before.autoLockState == "unlocked") addLog("无感状态复位：连接重建后允许重新走近解锁（若仍未上锁，远处会再试上锁）")
+        }
         linkGen++
         val myGen = linkGen
         val prefix = scanPrefix(ex)
@@ -213,7 +233,12 @@ object KeyManager {
             override fun onRssi(r: Int, a: Double, z: Int, sent: Boolean, peps: Int) {
                 if (!alive()) return
                 rssi = r; avg = a; zone = z; pepsSent = peps
-                if (sent) { autoCheck(); farIdleCheck() }
+                if (sent) main.post { if (alive()) farIdleCheck() }
+            }
+            override fun onSample(r: Int, a: Double, fa: Double) {
+                if (!alive()) return
+                rssi = r; avg = a; fastAvg = fa
+                main.post { if (alive()) autoCheck() }
             }
         }
         val cl = JetourBleClient(c, ex.material, mac, prefix, l)
@@ -232,7 +257,7 @@ object KeyManager {
         preferLowPower = false
         farSince = 0L
         linkGen++
-        autoLockState = "unknown"; autoNear = false; nearStreak = 0; farStreak = 0
+        updateAuto(AutoRecovery.State()); fastAvg = 0.0; nearStreak = 0; farStreak = 0
         driveMode = false
         val cl = client
         client = null
@@ -253,16 +278,17 @@ object KeyManager {
         lastCommand = "$name：发送中…"
         notifyObservers()
         val done: (Boolean, String) -> Unit = { ok, msg ->
-            busy = false
-            lastCommand = "$name：${if (ok) "成功" else "失败"}（$msg）"
-            if (ok) {
-                autoLockState = if (kind == "unlock") "unlocked" else "locked"
-                if (kind == "lock") autoNear = false
-                lastAutoAt = System.currentTimeMillis()
-                applyDriveMode(kind == "unlock", "${name}成功")
+            onMain {
+                busy = false
+                lastCommand = "$name：${if (ok) "成功" else "失败"}（$msg）"
+                if (ok) {
+                    updateAuto(if (kind == "unlock") AutoRecovery.onUnlockOk(autoState) else AutoRecovery.onLockOk())
+                    lastAutoAt = System.currentTimeMillis()
+                    applyDriveMode(kind == "unlock", "${name}成功")
+                }
+                notifyObservers()
+                cb?.invoke(ok, msg)
             }
-            notifyObservers()
-            cb?.invoke(ok, msg)
         }
         val cl = client
         if (cl == null || state != "READY") {
@@ -304,8 +330,7 @@ object KeyManager {
             addLog("☁ 云控$name：${if (ok) "成功" else "未确认"}（$text）")
             main.post {
                 if (ok) {
-                    autoLockState = if (kind == "unlock") "unlocked" else "locked"
-                    if (kind == "lock") autoNear = false
+                    updateAuto(if (kind == "unlock") AutoRecovery.onUnlockOk(autoState) else AutoRecovery.onLockOk())
                     applyDriveMode(kind == "unlock", "云控${name} 成功")
                 }
                 lastCommand = "云控$name：${if (ok) "成功" else "失败"}（$text）"
@@ -369,7 +394,7 @@ object KeyManager {
         main.postDelayed({
             if (autoLockState == "unlocked" && state != "READY" && !busy) {
                 addLog("自动：蓝牙已断开且此前为解锁状态 → 云控兜底上锁")
-                cloudAction("lock", "上锁") { ok, _ -> if (ok) { autoLockState = "locked"; notifyObservers() } }
+                cloudAction("lock", "上锁") { ok, _ -> if (ok) { updateAuto(AutoRecovery.onLockOk()); notifyObservers() } }
             }
         }, 10000)
     }
@@ -379,27 +404,49 @@ object KeyManager {
     private fun autoCheck() {
         val c = cfg ?: return
         if (!c.autoEnabled || state != "READY" || busy) return
-        if (avg == 0.0 || zone <= 0) return
-        val canUnlock = c.autoUnlock && !autoNear && autoLockState != "unlocked"
-        val canLock = c.autoLock && autoNear && autoLockState == "unlocked"
-        val gate = AutoGate.next(nearStreak, farStreak, avg, c.nearRssi, c.farRssi, canUnlock, canLock)
+        if (avg == 0.0) return
+        val fa = if (fastAvg != 0.0) fastAvg else avg
+        val canUnlock = AutoRecovery.canUnlock(c.autoUnlock, autoState)
+        val canLock = AutoRecovery.canLock(c.autoLock, autoState)
+        val gate = AutoGate.next(nearStreak, farStreak, fa, avg, c.nearRssi, c.farRssi, canUnlock, canLock)
         nearStreak = gate.nearStreak; farStreak = gate.farStreak
         if (gate.action == null) return
         val now = System.currentTimeMillis()
-        if (now - lastAutoAt < c.autoCooldownSec * 1000L) return
+        val retryAt = unlockFailRetryAt.get()
+        if (retryAt > 0L) {
+            // 上次自动解锁失败：只等 2.5 秒就允许重试（不受 12 秒冷却限制）
+            if (now < retryAt) return
+            unlockFailRetryAt.set(0L)
+        } else if (now - lastAutoAt < c.autoCooldownSec * 1000L) return
         if (gate.action == "unlock") {
-            autoNear = true
+            updateAuto(AutoRecovery.onAutoUnlockStart(autoState))
             lastAutoAt = now
-            addLog("自动：RSSI 均值 ${"%.1f".format(avg)} ≥ ${c.nearRssi} 连续 ${AutoGate.CONFIRM_SAMPLES} 次 → 判定走近，自动解锁")
+            addLog("自动：RSSI 快均值 ${"%.1f".format(fa)} ≥ ${c.nearRssi} 连续 ${AutoGate.NEAR_CONFIRM} 个样本 → 判定走近，自动解锁")
             doCommand("自动解锁", 1, 1, 1, "unlock") { ok, _ ->
-                if (!ok) { autoNear = false; nearStreak = 0; addLog("自动解锁未成功，已复位走近状态待重试") }
+                if (!ok) {
+                    updateAuto(AutoRecovery.onAutoUnlockFail(autoState))
+                    nearStreak = 0
+                    unlockFailRetryAt.set(System.currentTimeMillis() + AUTO_UNLOCK_RETRY_MS)
+                    addLog("自动解锁未成功，已复位走近状态，${AUTO_UNLOCK_RETRY_MS / 1000} 秒后若仍在车旁重试")
+                }
             }
         } else {
             lastAutoAt = now
-            addLog("自动：RSSI 均值 ${"%.1f".format(avg)} ≤ ${c.farRssi} 连续 ${AutoGate.CONFIRM_SAMPLES} 次 → 判定远离，自动上锁")
+            addLog("自动：RSSI 均值 ${"%.1f".format(avg)} ≤ ${c.farRssi} 连续 ${AutoGate.FAR_CONFIRM} 个样本 → 判定远离，自动上锁")
             doCommand("自动上锁", 2, 2, 2, "lock") { ok, _ ->
-                if (ok) { autoNear = false; farStreak = 0 }
-                else { farStreak = 0; addLog("自动上锁未成功，保持解锁状态稍后重试") }
+                if (ok) {
+                    farStreak = 0
+                } else {
+                    farStreak = 0
+                    val f = AutoRecovery.onAutoLockFail(autoState)
+                    updateAuto(f.state)
+                    val tail = when (f.stage) {
+                        "retry" -> "保持解锁状态，稍后重试（连续第 ${f.fails} 次）"
+                        "reset-armed" -> "已复位走近状态，远处会再试一次上锁，走近时会重新解锁"
+                        else -> "已复位等待走近重新解锁（请确认车门 / 尾门 / 引擎盖已关好）"
+                    }
+                    addLog("自动上锁未成功：$tail")
+                }
             }
         }
     }
@@ -413,7 +460,7 @@ object KeyManager {
      */
     private fun farIdleCheck() {
         if (state != "READY") { farSince = 0L; return }
-        if (autoLockState == "unlocked") { farSince = 0L; return }
+        if (autoLockState == "unlocked" || autoState.lockRetryArmed) { farSince = 0L; return }
         val a = avg
         val now = System.currentTimeMillis()
         if (a <= PowerPolicy.FAR_SLEEP_RSSI && a > -120.0) {

@@ -48,7 +48,7 @@ class HomeQuickActionsSettingsActivity: Activity() {
  private fun editor(existing: HomeQuickAction?) {
   if(existing!=null && existing.provider!=provider) {AlertDialog.Builder(this).setMessage("请先在 App 中切换到${VehicleProviders.title(existing.provider)}，再编辑此操作。").setPositiveButton("知道了",null).show();return}
   if(existing!=null && existing.account!=account) {AlertDialog.Builder(this).setMessage("此配置属于之前的账号，请删除后重新添加。").setPositiveButton("知道了",null).show();return}
-  val available=cars.filter {it.optString("platform") in listOf("0","1","zhiyun","qq")};if(available.isEmpty()) return
+  val available=cars.filter {it.optString("platform") in listOf("0","1","2","zhiyun","qq")};if(available.isEmpty()) return
   val body=ui.column().apply {setPadding(ui.dp(20),ui.dp(12),ui.dp(20),ui.dp(12))}
   fun field(label: String)=EditText(this).also {it.hint=label;it.setSingleLine();body.addView(it)}
   val vehicle=Spinner(this);body.addView(vehicle);vehicle.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,available.map {it.optString("vehicleName")+" · "+it.optString("vin").takeLast(4)})

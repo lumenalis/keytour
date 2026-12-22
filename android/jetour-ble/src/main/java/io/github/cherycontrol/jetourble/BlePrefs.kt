@@ -149,7 +149,7 @@ class BleConfig(context: Context) {
         get() = p.getBoolean("autoLock", false)
         set(v) { p.edit().putBoolean("autoLock", v).apply() }
 
-    /** 走近阈值（RSSI 截尾均值 ≥ 该值且连续确认 2 次判定为走近；默认 -68，比官方 PSPE 区更早触发）。 */
+    /** 走近阈值（RSSI 约 0.8 秒快均值 ≥ 该值且连续 2 个样本确认判定为走近；默认 -74，早点触发解锁）。 */
     var nearRssi: Int
         get() = p.getInt("nearRssi", DEFAULT_NEAR)
         set(v) { p.edit().putInt("nearRssi", v.coerceIn(-90, -40)).apply() }
@@ -159,19 +159,30 @@ class BleConfig(context: Context) {
         get() = p.getInt("farRssi", DEFAULT_FAR)
         set(v) { p.edit().putInt("farRssi", v.coerceIn(-100, -55)).apply() }
 
-    /** 旧版本默认阈值（-62/-80）一次性迁移到新默认值；用户自定义过的值不动。 */
+    /**
+     * 默认阈值迁移（用户自定义过的值不动）：
+     * rev0 旧默认 -62/-80；rev1 默认 -68/-84；rev2（0.6.3）走近默认放宽到 -74，远阈值保持 -84。
+     */
     fun migrate() {
-        if (p.getInt("tuneRev", 0) >= 1) return
+        val rev = p.getInt("tuneRev", 0)
+        if (rev >= 2) return
         val e = p.edit()
-        if (p.getInt("nearRssi", OLD_NEAR) == OLD_NEAR) e.putInt("nearRssi", DEFAULT_NEAR)
-        if (p.getInt("farRssi", OLD_FAR) == OLD_FAR) e.putInt("farRssi", DEFAULT_FAR)
-        e.putInt("tuneRev", 1).apply()
+        val near = p.getInt("nearRssi", OLD_NEAR)
+        if (rev == 0) {
+            // 旧版默认 -62 或 v1 默认 -68 → 新的默认 -74
+            if (near == OLD_NEAR || near == LEGACY_NEAR) e.putInt("nearRssi", DEFAULT_NEAR)
+            if (p.getInt("farRssi", OLD_FAR) == OLD_FAR) e.putInt("farRssi", DEFAULT_FAR)
+        } else if (near == LEGACY_NEAR) {
+            e.putInt("nearRssi", DEFAULT_NEAR)
+        }
+        e.putInt("tuneRev", 2).apply()
     }
 
     companion object {
         const val OLD_NEAR = -62
+        const val LEGACY_NEAR = -68
         const val OLD_FAR = -80
-        const val DEFAULT_NEAR = -68
+        const val DEFAULT_NEAR = -74
         const val DEFAULT_FAR = -84
     }
 

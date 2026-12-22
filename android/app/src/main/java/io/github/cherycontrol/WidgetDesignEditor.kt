@@ -32,7 +32,7 @@ class WidgetDesignEditor(private val activity: Activity,previewParent: LinearLay
   if(old?.designCode.isNullOrBlank() && state?.getString("draftDesign")==null) design=WidgetDesign.defaults(actualStyle)
   val actions=linkedMapOf<String,()->Unit>()
   fun button(title: String,click: ()->Unit) {actions[title]=click}
-  button("选择预设模板") {val all=WidgetTemplate.presets(actualStyle);AlertDialog.Builder(activity).setTitle("选择起点").setItems(all.keys.toTypedArray()) {_,index->apply(all.values.elementAt(index))}.show()}
+  button("选择预设模板") {val all=WidgetTemplate.presets(actualStyle,VehicleProviders.active(activity));AlertDialog.Builder(activity).setTitle("选择起点").setItems(all.keys.toTypedArray()) {_,index->apply(all.values.elementAt(index))}.show()}
   button("复制其他组件的样式") {
    val records=WidgetStore.ids(activity).filter {it!=id}.mapNotNull {runCatching {WidgetStore(activity).read(it)}.getOrNull()}
    if(records.isEmpty()) {toast("没有其他已配置组件");return@button}
@@ -150,8 +150,13 @@ class WidgetDesignEditor(private val activity: Activity,previewParent: LinearLay
  }
  fun validate(layout: String): String {
   val values=WidgetCustomization.parse(layout,actualStyle);val size=VehicleWidgetProvider.dimensions(activity,id,actualStyle)
-  require(design.plan(actualStyle,values.size,size.first,size.second).fits) {"当前尺寸放不下全部内容，请减少按钮/车况、改用紧凑按钮或拉大组件"}
-  return design.validate().json().toString()
+  fun fits(d: WidgetDesign)=d.plan(actualStyle,values.size,size.first,size.second).fits
+  // 尺寸偏紧时自动收紧按钮样式，而不是直接拒绝保存；仍放不下时由组件显示「仅显示前 n/m 项」提示，用户可拉大组件或减少按钮。
+  var candidate=design
+  if(!fits(candidate)) candidate=candidate.copy(buttonSize="compact",font=minOf(candidate.font,10),gap=minOf(candidate.gap,1))
+  if(!fits(candidate)) candidate=candidate.copy(font=9,gap=0,radius=minOf(candidate.radius,16))
+  design=candidate
+  return candidate.validate().json().toString()
  }
  fun save(out: Bundle) {out.putString("draftDesign",design.json().toString());out.putString("previewStyle",previewStyle);out.putBoolean("previewCollapsed",collapsed)}
 }
