@@ -47,10 +47,10 @@ class VehicleStickerActivity: Activity() {
   preview.addView(ImageView(this).apply {scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription="车辆图片预览";val image=VehicleStickers.load(this@VehicleStickerActivity,provider,vin);if(image!=null)setImageBitmap(image) else setImageResource(StudioCarView.defaultImage(provider,ui.light))},LinearLayout.LayoutParams(-1,ui.dp(180)))
   body.addView(preview);ui.space(body,16)
   val appearance=getSharedPreferences("appearance",0)
-  val photoMode=appearance.getBoolean("carStagePhotoMode",false)
+  val photoMode=appearance.getBoolean("carStagePhotoMode",true)
   ui.label(body,"首页展示方式",14f,ui.secondary,true);ui.space(body,8)
   val modeRow=ui.row().apply {background=ui.shape(ui.tileSurface,12,ui.border);setPadding(ui.dp(4),ui.dp(4),ui.dp(4),ui.dp(4))}
-  listOf(false to "3D 车模", true to "照片 360°").forEachIndexed {idx,(mode,title)->
+  listOf(true to "照片 360°", false to "3D 车模").forEachIndexed {idx,(mode,title)->
    if(idx>0) ui.gap(modeRow,4)
    val active=photoMode==mode
    val btn=ui.text(title,14f,if(active) ui.accentText else ui.secondary,active).apply {gravity=Gravity.CENTER;minHeight=ui.dp(42);setPadding(ui.dp(8),ui.dp(8),ui.dp(8),ui.dp(8));if(active) background=ui.shape(ui.mint,9)}
@@ -58,8 +58,8 @@ class VehicleStickerActivity: Activity() {
    ui.weighted(modeRow,btn)
   }
   body.addView(modeRow);ui.space(body,8)
-  ui.label(body,if(photoMode) "首页当前：照片 360°。显示上传的车辆照片（未上传时用默认山海 T2 车图），可左右拖动 360° 旋转；平面照片不会随车门/车灯变化。"
-  else "首页当前：3D 车模。可左右拖动 360° 旋转并上下俯仰查看；车门、尾门、车窗开合与车灯会随车况联动。切到「3D 车模」时，所有车型都使用内置 3D 车模，上传照片仍保留用于下方预览和桌面小组件。",12.5f,ui.secondary);ui.space(body,16)
+  ui.label(body,if(photoMode) "首页当前：照片 360°（默认）。显示内置山海 T2 原车图或你上传的车辆照片，可左右拖动 360° 旋转查看；照片不会随车门/车灯变化。"
+  else "首页当前：3D 车模（可选）。所有车型使用内置 3D 车模，可左右拖动 360° 旋转并上下俯仰查看，车门、尾门、车窗开合与车灯会随车况联动；上传的照片仍保留用于下方预览和桌面小组件，切回「照片 360°」即可在首页查看。",12.5f,ui.secondary);ui.space(body,16)
   ui.label(body,"默认使用内置的捷途山海 T2 车图。也可以导入自己的车辆照片：支持单帧 PNG / JPEG，不超过 2 MB，宽高不超过 4096；建议横向车辆图，纯色或透明背景会自动去底。图片按最长边缩至 512 像素，每辆车独立保存在本机，不上传。",14f,ui.secondary);ui.space(body,20)
   body.addView(ui.action("从相册 / 文件选择图片",true,!busy) {startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {type="image/*";addCategory(Intent.CATEGORY_OPENABLE)},42)});ui.space(body,12)
   body.addView(ui.action(defaultLabel(),false,!busy) {VehicleStickers.file(this,provider,vin).delete();changed();message=if(provider=="jetour") "已恢复默认山海 T2 车图" else "已恢复默认车图";render()});ui.space(body,12);ui.label(body,message,14f,ui.secondary)
@@ -75,7 +75,7 @@ class VehicleStickerActivity: Activity() {
    val bitmap=VehicleStickers.decode(bytes);val out=java.io.ByteArrayOutputStream();require(bitmap.compress(Bitmap.CompressFormat.PNG,100,out));require(out.size()<=1048576)
    if(isDestroyed || isFinishing || Thread.currentThread().isInterrupted) return@execute
    val file=VehicleStickers.file(this,provider,vin);file.parentFile!!.mkdirs();val atomic=android.util.AtomicFile(file);val stream=atomic.startWrite();try {stream.write(out.toByteArray());atomic.finishWrite(stream)}catch(e: Exception) {atomic.failWrite(stream);throw e}
-   changed();message=if(getSharedPreferences("appearance",0).getBoolean("carStagePhotoMode",false)) "车辆图片已更新，返回首页即可查看 360° 旋转照片。" else "车辆图片已更新，可在首页展示方式切到「照片 360°」查看；当前首页显示 3D 车模。"
+   changed();message=if(getSharedPreferences("appearance",0).getBoolean("carStagePhotoMode",true)) "车辆图片已更新，返回首页即可查看 360° 旋转照片。" else "车辆图片已更新，当前首页显示 3D 车模；可在「首页展示方式」切到「照片 360°」查看。"
   } catch(_: Exception) {message="导入失败，请选择符合格式、大小和尺寸要求的单帧PNG或JPEG。"}
   runOnUiThread {if(!isDestroyed && !isFinishing) {busy=false;render()}}
   }

@@ -13,10 +13,11 @@ class StudioCarView(context: Context,provider: String,vin: String,snapshot: JSON
   background=android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT)
   val prefs=context.getSharedPreferences("studio_wheel_anchors",Context.MODE_PRIVATE)
   val appearance=context.getSharedPreferences("appearance",Context.MODE_PRIVATE)
-  val photoMode=appearance.getBoolean("carStagePhotoMode",false)
+  // 默认「照片 360°」：用原车图/上传照片做可旋转立体卡片；仅当用户主动切到 3D 车模时才为 false
+  val photoMode=appearance.getBoolean("carStagePhotoMode",true)
   val custom=VehicleStickers.load(context,provider,vin)?.let {removeStudioBackground(it)}
   val fallback=ImageView(context).apply {if(custom!=null)setImageBitmap(custom) else setImageResource(defaultImage(provider,ui.light));scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription="爱车车图"}
-  // 首页 3D 车模：左右拖动 360° 旋转，车门/尾门/车窗/车灯随车况联动；关闭或异常时回退为平面车图。
+  // 首页车模：默认照片 360°（原车图/上传照片，左右拖动旋转）；可选 3D 车模（随车况联动）；异常时回退为平面车图。
   val stage=runCatching {
    val photo=if(photoMode) (custom ?: android.graphics.BitmapFactory.decodeResource(context.resources,defaultImage(provider,ui.light))) else null
    Car3DView(context,vin,snapshot,ui.light,photoMode=photoMode,photo=photo,interactive=!calibrating) as View
