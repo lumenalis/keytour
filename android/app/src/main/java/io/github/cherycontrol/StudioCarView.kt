@@ -2,7 +2,6 @@ package io.github.cherycontrol
 import android.content.Context
 import android.view.Gravity
 import android.view.MotionEvent
-import android.view.View
 import android.widget.*
 import org.json.JSONObject
 
@@ -12,17 +11,16 @@ class StudioCarView(context: Context,provider: String,vin: String,snapshot: JSON
  init {
   background=android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT)
   val prefs=context.getSharedPreferences("studio_wheel_anchors",Context.MODE_PRIVATE)
-  val appearance=context.getSharedPreferences("appearance",Context.MODE_PRIVATE)
-  // 默认「照片 360°」：用原车图/上传照片做可旋转立体卡片；仅当用户主动切到 3D 车模时才为 false
-  val photoMode=appearance.getBoolean("carStagePhotoMode",true)
-  val custom=VehicleStickers.load(context,provider,vin)?.let {removeStudioBackground(it)}
-  val fallback=ImageView(context).apply {if(custom!=null)setImageBitmap(custom) else setImageResource(defaultImage(provider,ui.light));scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription="爱车车图"}
-  // 首页车模：默认照片 360°（原车图/上传照片，左右拖动旋转）；可选 3D 车模（随车况联动）；异常时回退为平面车图。
-  val stage=runCatching {
-   val photo=if(photoMode) (custom ?: android.graphics.BitmapFactory.decodeResource(context.resources,defaultImage(provider,ui.light))) else null
-   Car3DView(context,vin,snapshot,ui.light,photoMode=photoMode,photo=photo,interactive=!calibrating) as View
-  }.getOrElse {fallback}
-  addView(stage,LayoutParams(-1,-1))
+  val image=ImageView(context).apply {val custom=VehicleStickers.load(context,provider,vin)?.let {removeStudioBackground(it)};if(custom!=null)setImageBitmap(custom) else setImageResource(defaultImage(provider,ui.light));scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription="爱车车图"}
+  // 车图只做轻微拖动反馈；点按不再触发更换图片，避免首页误触。更换入口保留在 设置 / 扩展与工具 → 车辆图片。
+  addView(image,LayoutParams(-1,-1))
+  if(!calibrating) {var startX=0f;var startY=0f
+   image.setOnTouchListener {_,event->when(event.actionMasked) {
+    MotionEvent.ACTION_DOWN->{startX=event.rawX;startY=event.rawY;true}
+    MotionEvent.ACTION_MOVE->{image.translationX=((event.rawX-startX)*.08f).coerceIn(-ui.dp(12).toFloat(),ui.dp(12).toFloat());image.translationY=((event.rawY-startY)*.04f).coerceIn(-ui.dp(6).toFloat(),ui.dp(6).toFloat());true}
+    MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL->{image.animate().translationX(0f).translationY(0f).setDuration(220).start();true};else->false}
+   }
+  }
 
   val unit=context.getSharedPreferences("appearance",Context.MODE_PRIVATE).getString("pressureUnit","bar") ?: "bar"
   val anchors=listOf(.76f to .14f,.66f to .86f,.08f to .14f,.08f to .86f)
