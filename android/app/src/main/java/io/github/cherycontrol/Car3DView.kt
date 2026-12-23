@@ -17,7 +17,6 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 private typealias V3 = Car3DModel.V3
-private typealias Face = Car3DModel.Face
 
 /**
  * 首页 3D 车模舞台（Canvas 软件渲染低多边形 SUV，几何模型在 [Car3DModel]）：
@@ -40,13 +39,13 @@ class Car3DView(
     private val prefs = context.getSharedPreferences("car_3d_stage", Context.MODE_PRIVATE)
     private val prefsKey = (if (photoMode) "photo:" else "model:") + vin
     private val photoBitmap: Bitmap? = photo
-    private var faces: List<Face> = emptyList()
-    private var px: Array<FloatArray> = emptyArray()
-    private var py: Array<FloatArray> = emptyArray()
-    private var depth = FloatArray(0)
-    private var headGlowPts: List<V3> = emptyList()
-    private var tailGlowPts: List<V3> = emptyList()
-    private var lampsOn = false
+    private var scene: Car3DModel.Scene? = null
+    private var bufW = 0
+    private var bufH = 0
+    private var bufPixels: IntArray = IntArray(0)
+    private var bufZ: FloatArray = FloatArray(0)
+    private var bufBitmap: Bitmap? = null
+    private val upPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
 
     private var yaw: Float = prefs.getFloat(prefsKey + ":yaw", if (photoMode) 0f else 0.62f)
     private var elev: Float = prefs.getFloat(prefsKey + ":elev", 0.30f).coerceIn(0.04f, 0.95f)
@@ -85,15 +84,7 @@ class Car3DView(
         contentDescription = if (photoMode) "车辆照片，可左右拖动 360° 旋转查看"
         else "3D 车模，可左右拖动 360° 旋转查看，车门、尾门、车窗与车灯随车况联动"
         if (!photoMode) {
-            val state = stateFromSnapshot(snapshot)
-            val scene = Car3DModel.build(lightTheme, state)
-            faces = scene.faces
-            headGlowPts = scene.headGlowPts
-            tailGlowPts = scene.tailGlowPts
-            lampsOn = scene.lampsOn
-            px = Array(faces.size) { FloatArray(faces[it].pts.size) }
-            py = Array(faces.size) { FloatArray(faces[it].pts.size) }
-            depth = FloatArray(faces.size)
+            scene = runCatching { Car3DModel.build(lightTheme, stateFromSnapshot(snapshot)) }.getOrNull()
         }
     }
 
@@ -182,83 +173,27 @@ class Car3DView(
     }
 
     private fun drawModel(canvas: Canvas, w: Float, h: Float) {
+        val sc = scene ?: return
         drawShadow(canvas, w, h)
-        val focal = min(w * 1.02f, h * 2.05f)
-        val cam = makeCam(w, h, yaw, elev, 0.82f, focal)
-        val n = faces.size
-        if (n == 0 || px.size != n) return
-        val lightDir = normalize(V3(-0.45f, 0.82f, 0.50f))
-        for (i in 0 until n) {
-            val face = faces[i]
-            val xs = px[i]; val ys = py[i]
-            var sumZ = 0f
-            for (j in face.pts.indices) {
-                val p = face.pts[j]
-                val dx = p.x - cam.pos.x; val dy = p.y - cam.pos.y; val dz = p.z - cam.pos.z
-                val zc = dx * cam.f.x + dy * cam.f.y + dz * cam.f.z
-                val persp = cam.focal / max(zc, 0.05f)
-                val xc = dx * cam.r.x + dy * cam.r.y + dz * cam.r.z
-                val yc = dx * cam.u.x + dy * cam.u.y + dz * cam.u.z
-                xs[j] = cam.cx + xc * persp
-                ys[j] = cam.cy - yc * persp
-                sumZ += zc
-            }
-            depth[i] = sumZ / face.pts.size
+        // 软件光栅化渲染到离屏位图（约半分辨率，再双线性放大，兼顾清晰度与拖动帧率）
+        val targetW = (w * 0.62f).toInt().coerceIn(260, 520)
+        val targetH = (targetW * h / w).toInt().coerceIn(120, 520)
+        if (bufW != targetW || bufH != targetH || bufBitmap == null) {
+            bufW = targetW; bufH = targetH
+            bufPixels = IntArray(targetW * targetH)
+            bufZ = FloatArray(targetW * targetH)
+            bufBitmap = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
         }
-        val order = (0 until n).sortedByDescending { depth[it] }
-        for (i in order) {
-            val face = faces[i]
-            val pts = face.pts
-            val count = pts.size
-            if (count < 3) continue
-            val xs = px[i]; val ys = py[i]
-            var color = face.color
-            if (!face.emissive) {
-                val p0 = pts[0]; val p1 = pts[1]; val p2 = pts[2]
-                var normal = normalize(cross(
-                    V3(p1.x - p0.x, p1.y - p0.y, p1.z - p0.z),
-                    V3(p2.x - p0.x, p2.y - p0.y, p2.z - p0.z)
-                ))
-                var cx = 0f; var cy = 0f; var cz = 0f
-                for (p in pts) { cx += p.x; cy += p.y; cz += p.z }
-                cx /= count; cy /= count; cz /= count
-                val toCam = V3(cam.pos.x - cx, cam.pos.y - cy, cam.pos.z - cz)
-                if (dot(normal, toCam) < 0f) normal = V3(-normal.x, -normal.y, -normal.z)
-                val diff = max(0f, dot(normal, lightDir))
-                val alpha = Color.alpha(color)
-                val factor = if (alpha < 255) (0.85f + 0.35f * diff).coerceIn(0.62f, 1.25f)
-                else (0.58f + 0.52f * diff).coerceIn(0.32f, 1.22f)
-                color = shaded(color, factor)
-            }
-            path.reset()
-            path.moveTo(xs[0], ys[0])
-            for (j in 1 until count) path.lineTo(xs[j], ys[j])
-            path.close()
-            fillPaint.color = color
-            canvas.drawPath(path, fillPaint)
-            edgePaint.color = color
-            canvas.drawPath(path, edgePaint)
-        }
-        // 车灯辉光（仅可见面绘制）
-        if (lampsOn) {
-            if (cos(yaw) > 0.12f) headGlowPts.forEach { drawGlow(canvas, cam, it, 0xFFFFF0C8.toInt()) }
-            if (cos(yaw) < -0.12f) tailGlowPts.forEach { drawGlow(canvas, cam, it, 0xFFFF3B30.toInt()) }
-        }
-    }
-
-    private fun drawGlow(canvas: Canvas, cam: Cam, p: V3, color: Int) {
-        val pr = projectPoint(cam, p) ?: return
-        val radius = 24f * density
-        val r = Color.red(color); val g = Color.green(color); val b = Color.blue(color)
-        glowPaint.shader = RadialGradient(
-            pr[0], pr[1], radius,
-            intArrayOf(Color.argb(170, r, g, b), Color.argb(72, r, g, b), Color.argb(0, r, g, b)),
-            floatArrayOf(0f, 0.42f, 1f), Shader.TileMode.CLAMP
+        // 仅当灯面朝向镜头时叠加辉光，避免侧视时出现悬空光球
+        val facing = cos(yaw)
+        val glows = if (sc.lampsOn && abs(facing) > 0.14f) {
+            sc.glows.filter { if (it.z > 0f) facing > 0f else facing < 0f }
+        } else emptyList()
+        val pixels = CarRenderer.render(
+            sc.mesh, targetW, targetH, yaw, elev, lightTheme, glows, bufPixels, bufZ
         )
-        canvas.drawCircle(pr[0], pr[1], radius, glowPaint)
-        glowPaint.shader = null
-        glowPaint.color = Color.argb(235, 255, 255, 255)
-        canvas.drawCircle(pr[0], pr[1], 2.2f * density, glowPaint)
+        bufBitmap?.setPixels(pixels, 0, targetW, 0, 0, targetW, targetH)
+        bufBitmap?.let { canvas.drawBitmap(it, null, RectF(0f, 0f, w, h), upPaint) }
     }
 
     private fun drawPhoto(canvas: Canvas, w: Float, h: Float) {
