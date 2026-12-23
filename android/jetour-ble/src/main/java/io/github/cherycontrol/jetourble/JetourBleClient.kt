@@ -654,24 +654,31 @@ class JetourBleClient(
             setState(State.HANDSHAKING, "H 握手")
             tHandshakeStart = System.currentTimeMillis()
             notifyQ.clear()
-            if (step("H 握手", VckProto.CMD_H, "4805", 900) == null) throw IllegalStateException("H 无响应")
-            if (step("Y 同步", VckProto.CMD_Y, "5901", 900) == null) throw IllegalStateException("Y 无响应")
-            val iResp = step("I 读车辆信息", VckProto.CMD_I, "494b", 1000) ?: throw IllegalStateException("I 无响应")
+            if (step("H 握手", VckProto.CMD_H, "48", 900) == null) throw IllegalStateException("H 无响应")
+            if (step("Y 同步", VckProto.CMD_Y, "59", 900) == null) throw IllegalStateException("Y 无响应")
+            val iResp = step("I 读车辆信息", VckProto.CMD_I, "49", 1000) ?: throw IllegalStateException("I 无响应")
             val info = VckProto.parseIFrame(iResp)
             if (info.tRnd.length != 16) throw IllegalStateException("I 响应缺 tRnd：$iResp")
             if (info.seid.length != 16) throw IllegalStateException("I 响应缺 SEID：$iResp")
             log("车端 tRnd=${info.tRnd}  SEID=${info.seid}")
             val aFrame = VckProto.computeAFrame(mat, info.tRnd)
-            val ar = step("A 认证（现算）", aFrame, "4101", 1200) ?: throw IllegalStateException("A 无响应")
-            if (!ar.endsWith("00")) throw IllegalStateException("A 认证被拒：$ar")
+            val ar = step("A 认证（现算）", aFrame, "41", 1200) ?: throw IllegalStateException("A 无响应")
+            if (VckProto.parseAStatus(ar) != 0) throw IllegalStateException("A 认证被拒：$ar")
             log("✅ A 认证通过：$ar")
             if (authOnlyRequested) {
                 setState(State.AUTH_ONLY, "只认证通过（未建会话，车机约 5s 后断开）")
                 return
             }
             val sf = VckProto.buildSFrame(mat.vckKeyHex, info.tRnd, VckProto.hexAscii(info.seid))
-            val sResp = step("S 密钥交换（现造）", sf.frame, "5360", 1200) ?: throw IllegalStateException("S 无响应")
-            val sack = VckProto.parseSAck(mat.vckKeyHex, sResp)
+            val sResp = step("S 密钥交换（现造）", sf.frame, "53", 1200) ?: throw IllegalStateException("S 无响应")
+            if (sResp.length >= 4 && sResp.substring(2, 4) == "01") {
+                throw IllegalStateException("S 密钥交换被拒：$sResp")
+            }
+            val sack = try {
+                VckProto.parseSAck(mat.vckKeyHex, sResp)
+            } catch (e: Throwable) {
+                throw IllegalStateException("S_Ack 解析失败（${e.message}）")
+            }
             if (sack.f6.length != 64) throw IllegalStateException("S_Ack 缺 32B 会话随机 f6")
             log("✅ S_Ack 已解析：f6=${sack.f6}")
             val sess = VckProto.deriveSession(info.tRnd, sf.rand8, sf.rand32, sack.f6)
@@ -693,19 +700,23 @@ class JetourBleClient(
         }
     }
 
-    private fun step(label: String, hex: String, expect: String, timeoutMs: Long, retries: Int = 1): String? {
+    /**
+     * 发送请求并等待响应。`expectCmd` 只匹配响应的**命令首字节**（如 "49"），
+     * 第二字节通常是负载长度（或状态/类型），不同车型可能不同，不能写死整段帧头。
+     */
+    private fun step(label: String, hex: String, expectCmd: String, timeoutMs: Long, retries: Int = 1): String? {
         var attempt = 0
         while (attempt <= retries) {
             attempt++
             val suffix = if (attempt > 1) "（重发 ${attempt - 1}）" else ""
             if (writeHex(hex)) {
                 log("→ $label $suffix${abbrev(hex)}")
-                val r = waitFor(expect, timeoutMs)
+                val r = waitForCmd(expectCmd, timeoutMs)
                 if (r != null) {
                     log("✓ $label 收到响应${if (attempt > 1) "（重发后）" else ""}")
                     return r
                 }
-                log("✗ $label 超时（${timeoutMs} ms 未收到 $expect 开头响应）$suffix")
+                log("✗ $label 超时（${timeoutMs} ms 未收到 $expectCmd 命令响应）$suffix")
             } else {
                 log("✗ $label 写入失败$suffix")
             }
@@ -714,7 +725,7 @@ class JetourBleClient(
         return null
     }
 
-    private fun waitFor(prefix: String, timeoutMs: Long): String? {
+    private fun waitForCmd(cmd: String, timeoutMs: Long): String? {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (true) {
             val left = deadline - System.currentTimeMillis()
@@ -722,7 +733,7 @@ class JetourBleClient(
             val bytes = notifyQ.poll(left, TimeUnit.MILLISECONDS) ?: return null
             val hex = VckProto.bytesToHex(bytes)
             log("← ${abbrev(hex)}${describe(hex)}")
-            if (hex.startsWith(prefix)) return hex
+            if (hex.startsWith(cmd)) return hex
         }
     }
 
@@ -785,14 +796,26 @@ class JetourBleClient(
                     continue
                 }
                 log("→ $name${if (attempt > 1) "（重试$attempt）" else ""} C帧 g=$g ${abbrev(frame)}")
-                val ackHex = waitFor("4310", 2500)
+                val ackHex = waitForCmd("43", 2500)
                 if (ackHex == null) {
-                    lastDetail = "未收到 4310 应答"
-                    log("✗ $name 未收到 4310 应答")
+                    lastDetail = "未收到 43 命令应答"
+                    log("✗ $name 未收到 43 命令应答")
                     Thread.sleep(150)
                     continue
                 }
-                val ack = VckProto.decryptCAck(sk, ssc, ackG, ackHex)
+                if (VckProto.isShortCFrame(ackHex)) {
+                    val st = VckProto.parseShortCStatus(ackHex)
+                    lastDetail = "车机短应答拒绝（status=${st?.let { "0x%02x".format(it) } ?: "?"}，会话可能被官方 App/其他钥匙连接占用）"
+                    log("✗ $name $lastDetail")
+                    return false to lastDetail
+                }
+                val ack = try {
+                    VckProto.decryptCAck(sk, ssc, ackG, ackHex)
+                } catch (e: Throwable) {
+                    lastDetail = "C_Ack 无法用当前会话解密（会话可能已被其他钥匙连接重置）"
+                    log("✗ $name $lastDetail：${e.message}")
+                    return false to lastDetail
+                }
                 log("← C_Ack（请求 g=$g / 应答 g=$ackG）状态=${ack.status}${if (ack.status == 100) "（成功）" else "（非 100）"}")
                 if (ack.status != 100) return false to "C_Ack 状态 ${ack.status}"
                 val receipt = waitReceipt(receiptCmd, 5000)
@@ -979,13 +1002,16 @@ class JetourBleClient(
     private fun abbrev(hex: String): String = if (hex.length > 96) hex.take(96) + "…(${hex.length / 2}B)" else hex
 
     private fun describe(hex: String): String = when {
-        hex.startsWith("4805") -> "   [H 握手响应]"
-        hex.startsWith("5901") -> "   [Y 同步响应]"
-        hex.startsWith("494b") -> "   [I 车机信息]"
-        hex.startsWith("4101") -> "   [A 认证响应]" + if (hex.endsWith("00")) "（成功）" else "（失败）"
-        hex.startsWith("5360") -> "   [S_Ack 会话应答]"
-        hex.startsWith("5301") -> "   [S 帧被拒]"
-        hex.startsWith("4310") -> "   [C_Ack 命令应答]"
+        // 按命令首字节识别；第二字节是长度/状态/类型，会随车型与帧内容变化，不能写死
+        hex.startsWith("48") && hex.length >= 4 -> "   [H 握手响应]"
+        hex.startsWith("59") && hex.length >= 4 -> "   [Y 同步响应]"
+        hex.startsWith("49") && hex.length > 8 -> "   [I 车机信息]"
+        hex.startsWith("41") && hex.length >= 6 ->
+            "   [A 认证响应]" + (if (runCatching { VckProto.parseAStatus(hex) }.getOrNull() == 0) "（成功）" else "（失败）")
+        hex.startsWith("53") ->
+            if (hex.length >= 4 && hex.substring(2, 4) == "01") "   [S 帧被拒]" else "   [S_Ack 会话应答]"
+        hex.startsWith("43") ->
+            if (VckProto.isShortCFrame(hex)) "   [C 命令短应答]" else "   [C_Ack 命令应答]"
         hex.startsWith("630801") -> "   [解锁回执]"
         hex.startsWith("630802") -> "   [上锁回执]"
         hex.startsWith("630814") -> "   [查询回执]"

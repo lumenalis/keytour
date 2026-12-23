@@ -79,6 +79,7 @@ class MainActivity: Activity() {
     private var studioTab="home"
     private var appearanceStamp=""
     private var updateBannerShown=-1L
+    private var whatsNewShowing=false
     private fun actionTitle(action: Action)=if(stsp() && action==Action.START) "启动发动机" else action.title
     private fun stsp()=selected?.let(VehiclePresentation::stsp)==true
 
@@ -166,6 +167,7 @@ class MainActivity: Activity() {
         if(appearanceStamp!=stamp) {appearanceStamp=stamp;if(::scroll.isInitialized) render()}
         if(ready && loggedIn && !initialSync && overlay?.isShowing!=true) requestRefresh()
         maybeShowControlGuide()
+        maybeShowWhatsNew()
         syncUpdateBanner()
     }
     override fun onPause() {homeKey.pause();foreground=false;interactionGeneration++;super.onPause()}
@@ -362,14 +364,44 @@ class MainActivity: Activity() {
             ui.space(root,18)
             noticeView(root)
         } else if(loggedIn) when(studioTab) {"vehicle"->studioVehicle();"profile"->profileContent(root,null);else->dashboard()} else loginPage()
-        scroll.post {scroll.scrollTo(0,y);maybeShowControlGuide()}
+        scroll.post {scroll.scrollTo(0,y);maybeShowControlGuide();maybeShowWhatsNew()}
     }
     private fun maybeShowControlGuide() {
-        if(homeCanvas?.editing==true || isFinishing || isDestroyed || !foreground || guideOpening || !ready || !loggedIn || !supported() || busy || VehicleExecution.isBusy || overlay?.isShowing==true || pending()!=null) return
+        if(whatsNewShowing || homeCanvas?.editing==true || isFinishing || isDestroyed || !foreground || guideOpening || !ready || !loggedIn || !supported() || busy || VehicleExecution.isBusy || overlay?.isShowing==true || pending()!=null) return
         if(!preview && !preferences.getBoolean("freeNoticeAcknowledged.v1",false)) return
         if(getSharedPreferences("control_guide",MODE_PRIVATE).getBoolean("seen.v1",false)) return
         guideOpening=true
         startActivity(Intent(this,ControlGuideActivity::class.java).putExtra("stsp",stsp()))
+    }
+    /** 安装/覆盖升级后首次打开 App：弹出本次版本的更新内容（每个版本只弹一次）。 */
+    private fun maybeShowWhatsNew() {
+        if(preview || whatsNewShowing || guideOpening || !ready || !loggedIn || busy || !foreground || isFinishing || isDestroyed || overlay?.isShowing==true || homeCanvas?.editing==true || pending()!=null) return
+        val code=UpdateCenter.currentCode(this);val version=UpdateCenter.currentVersion(this).ifBlank { "当前版本" }
+        val prefs=getSharedPreferences("app_update",MODE_PRIVATE)
+        if(prefs.getLong("whatsNewSeenCode",0L)==code) return
+        prefs.edit().putLong("whatsNewSeenCode",code).apply()
+        val notes=runCatching {assets.open("release-notes-$version.txt").bufferedReader().use {it.readText()}.trim()}.getOrNull().orEmpty()
+        whatsNewShowing=true
+        android.app.AlertDialog.Builder(this)
+            .setTitle("已更新到 v$version · 本次更新内容")
+            .setMessage(notes.ifBlank { "已更新到 v$version。" })
+            .setPositiveButton("知道了") {_,_->whatsNewShowing=false}
+            .setOnCancelListener {whatsNewShowing=false}
+            .show()
+    }
+    /** 自动检查到新版本时弹出本次更新说明（同一版本只弹一次），可直接前往更新页。 */
+    private fun maybeShowUpdateFound(offer: UpdateOffer?) {
+        if(preview || offer==null || !loggedIn || busy || !foreground || isFinishing || isDestroyed || whatsNewShowing || overlay?.isShowing==true || homeCanvas?.editing==true) return
+        val prefs=getSharedPreferences("app_update",MODE_PRIVATE)
+        if(prefs.getLong("notifiedOfferCode",-1L)==offer.versionCode) return
+        prefs.edit().putLong("notifiedOfferCode",offer.versionCode).apply()
+        android.app.AlertDialog.Builder(this)
+            .setTitle("发现新版本 v${offer.versionName} · 本次更新内容")
+            .setMessage(offer.notes.ifBlank { "新版本 v${offer.versionName} 已发布，可前往下载安装。" })
+            .setPositiveButton("查看并更新") {_,_->openUpdates()}
+            .setNegativeButton("稍后",null)
+            .setNeutralButton("忽略此版本") {_,_->UpdateCenter.ignore(this,offer.versionCode);render(true)}
+            .show()
     }
     private fun noticeView(parent: LinearLayout) {
         if(notice.isBlank() && !busy) return
@@ -1906,6 +1938,7 @@ class MainActivity: Activity() {
             if(isFinishing || isDestroyed || !foreground) return@check
             val code=if(offer!=null) UpdateCenter.bannerOffer(this)?.versionCode ?: -1L else -1L
             if(code!=updateBannerShown && loggedIn && studioTab=="home" && overlay?.isShowing!=true && !busy && ::scroll.isInitialized) render(true)
+            UpdateCenter.bannerOffer(this)?.let { maybeShowUpdateFound(it) }
         }
     }
     private fun openVehicleImage() {
@@ -1984,6 +2017,7 @@ class MainActivity: Activity() {
             tools.addView(ui.listRow("蓝牙数字钥匙","BLE 解锁/上锁 · 走近自动解锁/远离上锁 · 可选云控兜底",R.drawable.ic_lock) {dialog?.dismiss();startActivity(Intent(this,KeyActivity::class.java).putExtra("vin",selected?.optString("vin").orEmpty()))});ui.line(tools,52)
             tools.addView(ui.listRow("充电停充","按目标 SOC（70/80/90/100 或自定义）经官方云端下发慢充时间窗",R.drawable.ic_power) {dialog?.dismiss();startActivity(Intent(this,ChargeActivity::class.java).putExtra("vin",selected?.optString("vin").orEmpty()))});ui.line(tools,52)
             tools.addView(ui.listRow("主题与显示","主题色、胎压单位与首页显示",R.drawable.ic_info) {dialog?.dismiss();startActivity(Intent(this,ThemeSettingsActivity::class.java))});ui.line(tools,52)
+            tools.addView(ui.listRow("版本与更新","当前 v${installed.versionName} · 检查更新、查看本次更新内容",R.drawable.ic_download) {dialog?.dismiss();openUpdates()});ui.line(tools,52)
             tools.addView(ui.listRow("操作引导","单按钮开关、状态反馈与小组件确认",R.drawable.ic_info) {dialog?.dismiss();startActivity(Intent(this,ControlGuideActivity::class.java).putExtra("stsp",stsp()))});ui.line(tools,52)
             tools.addView(ui.listRow("小组件后台刷新","可调间隔 · 最低10秒",R.drawable.ic_info) {dialog?.dismiss();startActivity(Intent(this,WidgetRefreshSettingsActivity::class.java))});ui.line(tools,52)
             tools.addView(ui.listRow("桌面小组件","在桌面直接操作爱车",R.drawable.ic_car) {dialog?.dismiss();startActivity(Intent(this,WidgetConfigureActivity::class.java))});ui.line(tools,52)

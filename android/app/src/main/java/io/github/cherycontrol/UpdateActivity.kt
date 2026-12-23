@@ -1,6 +1,7 @@
 package io.github.cherycontrol
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ClipData
 import android.content.Intent
 import android.content.res.ColorStateList
@@ -70,6 +71,15 @@ class UpdateActivity : Activity() {
         ui.label(current, "构建 ${UpdateCenter.currentCode(this)} · 通用版", 12f, ui.secondary)
         body.addView(current); ui.space(body, 14)
 
+        val quick = ui.row()
+        if (offer != null && !working) {
+            val hasVerified = verified != null
+            ui.weighted(quick, ui.action(if (hasVerified) "安装更新" else "下载并安装更新", true, true) { if (hasVerified) installVerified() else downloadAndInstall() })
+            ui.gap(quick, 8)
+        }
+        ui.weighted(quick, ui.action(if (working) "检查中…" else "检查更新", offer == null && !working, !working) { startCheck(fromUser = true) })
+        body.addView(quick); ui.space(body, 14)
+
         val notes = ui.panel(18)
         ui.label(notes, "本版内容 · $currentName", 15f, ui.white, true); ui.space(notes, 10)
         ui.label(notes, bundledNotes(currentName), 13.5f, ui.secondary)
@@ -104,16 +114,7 @@ class UpdateActivity : Activity() {
         body.addView(progressBar); ui.space(body, 14)
 
         val currentOffer = offer
-        if (verified != null && currentOffer != null && !working) {
-            body.addView(ui.action("安装更新", true, true) { installVerified() }); ui.space(body, 10)
-        } else if (currentOffer != null && !working) {
-            body.addView(ui.action("下载并安装更新", true, true) { downloadAndInstall() }); ui.space(body, 10)
-        }
-        if (working) {
-            if (!checking) { body.addView(ui.action("取消", false, true) { cancelWork() }); ui.space(body, 10) }
-        } else {
-            body.addView(ui.action("检查更新", false, true) { startCheck() }); ui.space(body, 10)
-        }
+        if (working && !checking) { body.addView(ui.action("取消", false, true) { cancelWork() }); ui.space(body, 10) }
         if (currentOffer != null && verified == null && !working) {
             val ignore = ui.text("忽略此版本（首页不再提示）", 13f, ui.secondary, true).apply {
                 gravity = Gravity.CENTER; minHeight = ui.dp(44)
@@ -130,8 +131,9 @@ class UpdateActivity : Activity() {
         view.post { view.scrollTo(0, y) }
     }
 
-    private fun startCheck() {
+    private fun startCheck(fromUser: Boolean = false) {
         if (working) return
+        val previousCode = offer?.versionCode
         working = true; checking = true; statusError = false; progress = -1
         status = "正在检查更新…"
         render()
@@ -147,7 +149,22 @@ class UpdateActivity : Activity() {
             }
             statusError = fresh == null && error != null
             render()
+            if (fresh != null && (fromUser || previousCode != fresh.versionCode)) showOfferDialog(fresh)
         }
+    }
+
+    private fun showOfferDialog(o: UpdateOffer) {
+        if (isFinishing || isDestroyed) return
+        AlertDialog.Builder(this)
+            .setTitle("发现新版本 v${o.versionName} · 本次更新内容")
+            .setMessage(o.notes.ifBlank { "新版本 v${o.versionName} 已发布，可下载并安装。" })
+            .setPositiveButton("下载并安装") { _, _ -> downloadAndInstall() }
+            .setNegativeButton("稍后", null)
+            .setNeutralButton("忽略此版本") { _, _ ->
+                UpdateCenter.ignore(this, o.versionCode)
+                offer = null; status = "已忽略 ${o.versionName}，首页不再提示"; statusError = false; render()
+            }
+            .show()
     }
 
     private fun cancelWork() {

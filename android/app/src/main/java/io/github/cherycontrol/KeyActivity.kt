@@ -22,6 +22,11 @@ import io.github.cherycontrol.jetourble.JetourKeyService
 import io.github.cherycontrol.jetourble.KeyManager
 import io.github.cherycontrol.jetourble.SecurePrefs
 import org.json.JSONObject
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
 
 /**
  * 「蓝牙数字钥匙」页：BLE 连接/认证会话、RSSI 分档与 PEPS 位置包状态、手动解锁/上锁、
@@ -284,8 +289,20 @@ class KeyActivity : Activity() {
         // 日志
         val logHead = ui.row()
         ui.weighted(logHead, ui.text("实时日志", 14f, ui.secondary, true))
-        logHead.addView(ui.action("复制", false) { copyLog() }.apply { layoutParams = LinearLayout.LayoutParams(ui.dp(84), ui.dp(40)) })
-        logHead.addView(ui.action("清空", false) { KeyManager.clearLogs() }.apply { layoutParams = LinearLayout.LayoutParams(ui.dp(84), ui.dp(40)) })
+        logHead.addView(ui.action("复制", false) { copyLog() }.apply {
+            setPadding(0, 0, 0, 0)
+            layoutParams = LinearLayout.LayoutParams(ui.dp(66), ui.dp(40))
+        })
+        ui.gap(logHead, 6)
+        logHead.addView(ui.action("分享", false) { shareLog() }.apply {
+            setPadding(0, 0, 0, 0)
+            layoutParams = LinearLayout.LayoutParams(ui.dp(66), ui.dp(40))
+        })
+        ui.gap(logHead, 6)
+        logHead.addView(ui.action("清空", false) { KeyManager.clearLogs() }.apply {
+            setPadding(0, 0, 0, 0)
+            layoutParams = LinearLayout.LayoutParams(ui.dp(66), ui.dp(40))
+        })
         content.addView(logHead)
         ui.space(content, 8)
         val logPanel = ui.panel(10, ui.tileSurface, 14)
@@ -361,6 +378,47 @@ class KeyActivity : Activity() {
             cm.setPrimaryClip(android.content.ClipData.newPlainText("jetour-key-log", text))
             toast("日志已复制（${KeyManager.logs().size} 行）")
         } catch (_: Throwable) { toast("复制失败") }
+    }
+
+    /** 把完整实时日志（最多 1500 行，含版本/机型头部）导出为 txt 缓存文件，并调起系统分享面板（可发给车友/开发者或存到文件）。 */
+    @Suppress("DEPRECATION")
+    private fun shareLog() {
+        val lines = KeyManager.logs()
+        if (lines.isEmpty()) { toast("暂无日志"); return }
+        try {
+            val dir = File(cacheDir, "shared-logs")
+            dir.listFiles()?.forEach { it.deleteRecursively() }   // 清理此前导出的旧日志
+            val token = UUID.randomUUID().toString().replace("-", "")
+            val now = Date()
+            val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(now)
+            val name = "KeyTour-log-$stamp.txt"
+            val version = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "—" } catch (_: Throwable) { "—" }
+            val header = buildString {
+                appendLine("钥途 KeyTour 实时日志")
+                appendLine("版本：$version")
+                appendLine("机型：${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+                appendLine("导出时间：${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(now)}")
+                appendLine("共 ${lines.size} 行")
+                appendLine("-----")
+            }
+            val folder = File(dir, token).apply { mkdirs() }
+            val file = File(folder, name)
+            file.writeText(header + lines.joinToString("\n") + "\n")
+            val uri = android.net.Uri.parse("content://$packageName.sharedlogs/$token/$name")
+            val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                putExtra(android.content.Intent.EXTRA_SUBJECT, "钥途日志 $stamp")
+                putExtra(android.content.Intent.EXTRA_TEXT, "钥途实时日志（${lines.size} 行）")
+                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                clipData = android.content.ClipData.newUri(contentResolver, name, uri)
+            }
+            startActivity(android.content.Intent.createChooser(send, "分享/导出日志"))
+        } catch (_: android.content.ActivityNotFoundException) {
+            toast("未找到可分享的应用，可改用复制")
+        } catch (_: Throwable) {
+            toast("导出失败，可改用复制")
+        }
     }
 
     // ======================= 设置（服务端地址/令牌/VIN/阈值） =======================

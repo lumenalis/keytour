@@ -2,6 +2,40 @@
 
 本项目遵循语义化版本。日期为发布或提交日期。
 
+## [0.6.6] - 2026-12-23
+
+### 新增（首页 3D 车模与车况联动）
+- 新增纯 Kotlin 几何模块 `Car3DModel.kt`（车身截面放样、车轮、座舱玻璃、A/C 柱、四门、可掀尾门、行李架、座椅、后视镜、格栅、灯具）与软件渲染视图 `Car3DView.kt`（轨道相机、背面剔除、方向光着色、灯光辉光），首页车模由静态图片改为可拖动 3D 车模：左右拖动 360° 旋转、上下调节俯仰角、松手带惯性，角度按车架号（无 VIN 时按车型）分别记忆于 `car_3d_stage` 偏好设置；仅横向起手才接管手势，不影响首页纵向滚动。
+- 车况联动：`VehicleClosures.readings(snapshot, true)` 判定四门/尾门/车窗开启，对应车门绕铰链打开 58°、车窗降下、尾门绕顶部铰链掀起 52°；发动机运行或灯光字段（`lightState / headLight / lightLamp / lowBeam / highBeam / positionLamp / lightStatus / lights / headlights / exteriorLight / lightSwitch` 等）上报开启时点亮前大灯、日行灯、雾灯与红色尾灯并带辉光，未上报或熄火时保持熄灭。
+- 上传过自定义照片的车型同样可用：`StudioCarView.kt` 改为优先挂载 `Car3DView`（失败时回退静态 `ImageView`），`VehicleStickerActivity.kt` 新增「首页展示方式」切换（`外观.carStagePhotoMode`，默认 `false` = 3D 车模；`true` = 照片 360°），照片模式通过 `drawBitmapMesh` 将图片弯曲为可左右旋转的立体卡片（背面压暗，不联动开门/车灯），默认车图也可用该模式。
+- 新增离线单测 `Car3DModelRenderTest`：以画家算法将 6 个视角/状态渲染为 SVG（`app/build/car3d-preview.svg`）用于人工核对模型外观与开门/亮灯效果。
+
+### 新增（更新检查入口与更新内容弹窗）
+- 设置页 `profileContent` 在「主题与显示」后新增「版本与更新」行（显示当前版本，点击打开 `UpdateActivity`），补齐此前缺失的更新入口。
+- `UpdateActivity.kt` 顶部新增快捷按钮行：发现新版本时可一键「下载并安装更新」/「安装更新」（已下载并校验时），旁边始终提供「检查更新」；移除底部重复按钮，底部仅保留取消与忽略此版本。
+- 新增更新内容弹窗：
+  - 设置页/主界面检查到新版本时 `maybeShowUpdateFound()` 弹窗展示本次更新内容（读取内置 `assets/release-notes-<version>.txt`），提供「查看并更新 / 稍后 / 忽略此版本」，以 `notifiedOfferCode` 去重；
+  - 升级后首次进入 `maybeShowWhatsNew()` 首次弹出当前版本更新内容（`whatsNewSeenCode` 记录，每版本一次，与操作引导不互相打断）；
+  - 更新页手动检查到新版本时 `showOfferDialog()` 弹出同样的说明与操作。
+- 本版本同时包含 0.6.5 的全部改动（山海 L7 等车型按命令首字节识别响应、`4301` 短应答提示、实时日志持久化与「分享」导出）。
+
+### 变更
+- 版本号 `0.6.6`（versionCode `1000014`），内置 `release-notes-0.6.6.txt`（release 构建）。
+
+## [0.6.5] - 2026-12-22
+
+### 修复（山海 L7 等车型连接与解锁兼容）
+- **所有响应改为按「命令首字节 + 帧内长度」匹配，不再写死 `494b` / `4805` / `5901` / `4101` / `5360` / `4310` 等固定帧头**：帧格式为 `[命令 1B][负载长度/类型 1B][负载]`，首字节是协议命令码（H=48、Y=59、I=49、A=41、S=53、C=43，不能随意变），第二字节随帧内容与车型变化。山海 L7 的 I 响应因 field3 varint 较长返回 `494d`（79B，原 `494b` 77B），旧代码将其丢弃导致 I 读车辆信息超时、始终握手失败。现等待响应只匹配命令首字节，`parseIFrame` 按长度字段截取任意长度负载解析；`parseSAck` 接受任意 16 字节整数倍的密文；`decryptCAck` / `parseAStatus` / `parseShortCStatus` 按命令与负载解析；日志 `describe` 同步按命令首字节识别。
+- **识别 `4301 <status>` C 命令短应答**：车机因会话被抢占/拒绝时会在 4310 前回一条非加密短应答（如 `430103`），旧代码忽略它并继续等待 4310，随后拿别的会话的 C_Ack 解密失败，报出误导性的「pb 不支持 wire 3」。现立即失败并提示「会话可能被官方 App/其他钥匙连接占用」；C_Ack 解密失败也给出明确原因。
+- 新增 `VckProtoTest` 用例：L7 77B（`494d`）、普通 75B（`494b`）、更长 81B（`4951`）I 帧解析，A 状态与短应答解析。
+
+### 新增（实时日志分享/导出与持久化）
+- 「蓝牙数字钥匙」页实时日志旁新增 **「分享」** 按钮：将完整日志（最多 1500 行，附带版本、机型、Android 版本、导出时间）写入应用缓存 `shared-logs/<token>/KeyTour-log-<时间>.txt`，经只读 `LogShareProvider`（`com.keytour.carkey.sharedlogs`，仅暴露本次导出文件）通过 `ACTION_SEND` 调起系统分享面板，可发送给车友/开发者或保存到文件。
+- 实时日志改为持久化到应用私有目录 `files/key-logs.txt`（追加写入，超过 512 KB 用当前环形缓冲重写），App 重启/被系统回收后仍可查看与分享；`clearLogs()` 同时清空该文件。
+
+### 变更
+- 版本号 `0.6.5`（versionCode `1000013`），内置 `release-notes-0.6.5.txt`（release 构建）。
+
 ## [0.6.4] - 2026-12-22
 
 ### 安全加固

@@ -135,4 +135,56 @@ class VckProtoTest {
         assertEquals(2, VckProto.pepsZone(99, -90.0, driveMode = true))
         assertEquals("4f020c02", VckProto.pepsFrame(VckProto.pepsZone(99, -90.0, true)))
     }
+
+    private fun asciiHex(s: String): String =
+        s.toByteArray(Charsets.US_ASCII).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
+    private fun syntheticIFrame(field3: String): String {
+        val body = "0a08" + "9fae00f46f81987f" +
+            "1210" + asciiHex("20261222T214422Z") +
+            field3 +
+            "2211" + asciiHex("LVTDEMA1234567890") +
+            "2a10" + asciiHex("0123456789abcdef") +
+            "3206aabbccddeeff"
+        val len = body.length / 2
+        return "49" + "%02x".format(len) + body
+    }
+
+    @Test fun parseIFrameAcceptsModelSpecificLength() {
+        // 普通车机 field3=0x04 → 负载 75B，帧头 494b；山海 L7 的 field3=0xffff3f → 负载 77B，帧头 494d；
+        // 再长一点的 field3 → 负载 79B，帧头 494f：任意长度字节都应可解析
+        val normal = syntheticIFrame("1804")
+        val l7 = syntheticIFrame("18ffff3f")
+        val longer = syntheticIFrame("18ffffffff0f")
+        assertTrue(normal.startsWith("494b"))
+        assertTrue(l7.startsWith("494d"))
+        assertTrue(longer.startsWith("494f"))
+        for (frame in listOf(normal, l7, longer)) {
+            assertTrue(VckProto.frameComplete(frame))
+            val info = VckProto.parseIFrame(frame)
+            assertEquals("9fae00f46f81987f", info.tRnd)
+            assertEquals("LVTDEMA1234567890", info.vin)
+            assertEquals("0123456789abcdef", info.seid)
+        }
+    }
+
+    @Test fun shortCStatusAndFrameChecks() {
+        assertEquals(3, VckProto.parseShortCStatus("430103"))
+        assertEquals(0, VckProto.parseShortCStatus("430100"))
+        assertEquals(null, VckProto.parseShortCStatus("4310abcd"))
+        assertTrue(VckProto.isShortCFrame("430103"))
+        assertFalse(VckProto.isShortCFrame("4310000000000000000000000000000000"))
+        assertFalse(VckProto.frameComplete("494b00"))
+        assertTrue(VckProto.frameComplete("590100"))
+        // A 应答按 payload 取状态字节，不依赖总长度
+        assertEquals(0, VckProto.parseAStatus("410100"))
+        assertEquals(1, VckProto.parseAStatus("410101"))
+        assertEquals(0, VckProto.parseAStatus("410100aabb"))
+        // C 应答只认命令首字节 43 与 16 字节密文，长度字节不写死
+        val sk = "00".repeat(32)
+        val ssc = "11".repeat(16)
+        val c = VckProto.buildCFrame(sk, ssc, 2, 100, 3)
+        val ack = VckProto.decryptCAck(sk, ssc, 2, "43ee" + c.substring(4))
+        assertEquals(100, ack.status)
+    }
 }

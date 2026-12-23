@@ -196,15 +196,53 @@ object VckProto {
 
     // ---------- 帧构造 / 解析 ----------
 
+    /**
+     * 解析 I 响应：帧格式为 `49 <len> <protobuf payload>`。
+     * 第二字节是负载长度，不同车型/状态可能不同（例如 L7 会因 field3 varint 较长而返回 `494d` 79B），
+     * 因此按长度字段截取负载，不能写死 `494b`。
+     */
     fun parseIFrame(hex: String): IFrame {
         val h = hex.lowercase().trim()
-        require(h.startsWith("494b")) { "不是 I 响应: ${h.take(8)}" }
-        val d = pbParse(hexToBytes(h.substring(4)))
+        require(h.length >= 4 && h.startsWith("49")) { "不是 I 响应: ${h.take(8)}" }
+        val declared = h.substring(2, 4).toInt(16)
+        val payloadHex = h.substring(4)
+        require(payloadHex.length >= declared * 2) { "I 响应长度不足: 声明 $declared 字节，实际 ${payloadHex.length / 2} 字节" }
+        val d = pbParse(hexToBytes(payloadHex.substring(0, declared * 2)))
         val tRnd = (d[1] as? ByteArray)?.let(::bytesToHex) ?: ""
         val seid = (d[5] as? ByteArray)?.toString(Charsets.US_ASCII) ?: ""
         val vin = (d[4] as? ByteArray)?.toString(Charsets.US_ASCII) ?: ""
         val sn = (d[6] as? ByteArray)?.let(::bytesToHex) ?: ""
         return IFrame(tRnd, seid, vin, sn)
+    }
+
+    /** 帧头 [cmd][len] 是否完整（len 与实际负载长度一致）。 */
+    fun frameComplete(hex: String): Boolean {
+        val h = hex.lowercase().trim()
+        if (h.length < 4 || h.length % 2 != 0) return false
+        val declared = h.substring(2, 4).toIntOrNull(16) ?: return false
+        return h.length == 4 + declared * 2
+    }
+
+    /** 是否 `43 01 <status>` 形式的 C 命令短应答（帧头长度为 1）。 */
+    fun isShortCFrame(hex: String): Boolean {
+        val h = hex.lowercase().trim()
+        return h.length >= 6 && h.startsWith("43") && h.substring(2, 4) == "01"
+    }
+
+    /** `43 01 <status>` 形式的 C 命令短应答（非加密的拒绝/状态提示）；返回 status，格式不符返回 null。 */
+    fun parseShortCStatus(hex: String): Int? {
+        val h = hex.lowercase().trim()
+        if (!isShortCFrame(h)) return null
+        return hexToBytes(h.substring(4, 6))[0].toInt() and 0xff
+    }
+
+    /** `41 <len> <status> ...` A 认证应答的状态字节（0 成功）；忽略长度字段与后续附加字段。 */
+    fun parseAStatus(hex: String): Int {
+        val h = hex.lowercase().trim()
+        require(h.length >= 6 && h.startsWith("41")) { "不是 A 响应: ${h.take(8)}" }
+        val declared = h.substring(2, 4).toInt(16)
+        require(declared >= 1 && h.length >= 4 + declared * 2) { "A 响应长度不足: ${h.take(8)}" }
+        return hexToBytes(h.substring(4, 6))[0].toInt() and 0xff
     }
 
     /** 由车端当次 tRnd 现算 A 帧：0x41 + len + protobuf。 */
@@ -247,12 +285,15 @@ object VckProto {
         return SFrame("5380" + bytesToHex(ct), r8, r32)
     }
 
-    /** 解析 S_Ack（5360 + 96B 密文），取 f1~f6（hex）。 */
+    /**
+     * 解析 S_Ack（`53 <len> <AES-256-CBC 密文>`，常见 len=0x60 即 96B 密文），取 f1~f6（hex）。
+     * 不写死长度字节，只要密文是 16 字节整数倍即可解密，再按 protobuf 解析（尾部补零自动忽略）。
+     */
     fun parseSAck(vckKeyHex: String, ackHex: String): SAck {
         val h = ackHex.lowercase().trim()
-        require(h.startsWith("5360")) { "不是 S_Ack: ${h.take(8)}" }
+        require(h.length >= 4 && h.startsWith("53")) { "不是 S_Ack: ${h.take(8)}" }
         val ct = hexToBytes(h.substring(4))
-        require(ct.size == 96) { "S_Ack 密文长度异常: ${ct.size}" }
+        require(ct.isNotEmpty() && ct.size % 16 == 0) { "S_Ack 密文长度异常: ${ct.size}" }
         val pt = aesCbc(false, hexToBytes(vckKeyHex), ZERO_IV, ct)
         val d = pbParse(pt)
         fun f(no: Int) = (d[no] as? ByteArray)?.let(::bytesToHex) ?: ""
@@ -282,10 +323,13 @@ object VckProto {
         return "4310" + bytesToHex(ct)
     }
 
-    /** 解 C_Ack（或同格式 OUT C 帧）：g 为用于 IV 的计数器（应答用奇数），g/status 取明文 f1/f2。 */
+    /**
+     * 解 C_Ack（或同格式 OUT C 帧）：`43 <len> <16B 密文>`，g 为用于 IV 的计数器（应答用奇数），
+     * g/status 取明文 f1/f2。按命令首字节 `43` 识别，不写死长度字节（常见 `4310`）。
+     */
     fun decryptCAck(skHex: String, sscHex: String, g: Int, ackHex: String): CAck {
         val h = ackHex.lowercase().trim()
-        require(h.startsWith("4310")) { "不是 C_Ack: ${h.take(8)}" }
+        require(h.length >= 4 && h.startsWith("43")) { "不是 C_Ack: ${h.take(8)}" }
         val ct = hexToBytes(h.substring(4))
         require(ct.size == 16) { "C_Ack 密文长度异常: ${ct.size}" }
         val iv = sha256(le32(g), hexToBytes(sscHex)).copyOfRange(0, 16)

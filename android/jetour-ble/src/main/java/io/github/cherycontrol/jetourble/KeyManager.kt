@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import org.json.JSONObject
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -34,6 +35,8 @@ object KeyManager {
     private val logs = ArrayDeque<String>()
     private val logLock = Any()
     private val fmt = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
+    private const val LOG_FILE = "key-logs.txt"
+    private const val LOG_FILE_MAX_BYTES = 512 * 1024L
 
     private const val AUTO_UNLOCK_RETRY_MS = 2_500L
     private var app: Context? = null
@@ -66,6 +69,7 @@ object KeyManager {
         cfg = BleConfig(c)
         cfg!!.migrate()
         secure = SecurePrefs(c)
+        loadLogs(c)
     }
 
     fun config(): BleConfig {
@@ -112,14 +116,49 @@ object KeyManager {
 
     fun addLog(line: String) {
         val ts = fmt.format(Date())
+        val entry = "$ts  $line"
         synchronized(logLock) {
-            logs.addLast("$ts  $line")
+            logs.addLast(entry)
             while (logs.size > 1500) logs.removeFirst()
         }
+        persistLog(entry)
     }
 
     fun logs(): List<String> = synchronized(logLock) { logs.toList() }
-    fun clearLogs() { synchronized(logLock) { logs.clear() }; notifyObservers() }
+    fun clearLogs() {
+        synchronized(logLock) { logs.clear() }
+        app?.let { c -> io.execute { try { File(c.filesDir, LOG_FILE).writeText("") } catch (_: Throwable) {} } }
+        notifyObservers()
+    }
+
+    /** 读取上次保存的实时日志（最多 1500 行）；文件损坏或不存在时忽略。 */
+    private fun loadLogs(c: Context) {
+        try {
+            val f = File(c.filesDir, LOG_FILE)
+            if (!f.isFile) return
+            val lines = f.readLines().filter { it.isNotBlank() }.takeLast(1500)
+            if (lines.isEmpty()) return
+            synchronized(logLock) {
+                logs.clear()
+                lines.forEach { logs.addLast(it) }
+            }
+        } catch (_: Throwable) {}
+    }
+
+    /** 追加写入应用私有目录；超过上限时用当前内存中的环形缓冲重写，保证重启后仍可查看/分享。 */
+    private fun persistLog(entry: String) {
+        val c = app ?: return
+        io.execute {
+            try {
+                val f = File(c.filesDir, LOG_FILE)
+                if (f.length() > LOG_FILE_MAX_BYTES) {
+                    f.writeText(synchronized(logLock) { logs.joinToString("\n", postfix = "\n") })
+                } else {
+                    f.appendText(entry + "\n")
+                }
+            } catch (_: Throwable) {}
+        }
+    }
 
     private fun setState(s: String, d: String) {
         state = s; detail = d; notifyObservers()

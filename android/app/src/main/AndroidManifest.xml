@@ -33,6 +33,7 @@
         <activity android:name=".DiagnosticActivity" android:exported="false"/>
         <activity android:name=".UpdateActivity" android:exported="false"/>
         <provider android:name=".UpdatePackageProvider" android:authorities="${applicationId}.updates" android:exported="false" android:grantUriPermissions="true"/>
+        <provider android:name=".LogShareProvider" android:authorities="${applicationId}.sharedlogs" android:exported="false" android:grantUriPermissions="true"/>
         <activity android:name=".KeyActivity" android:exported="false"/>
         <activity android:name=".ChargeActivity" android:exported="false"/>
         <service android:name="io.github.cherycontrol.jetourble.JetourKeyService" android:exported="false" android:foregroundServiceType="connectedDevice"/>
