@@ -163,7 +163,7 @@ cd android
 # 产物：android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
-- 包名：`com.keytour.carkey`；版本：`0.6.12`（versionCode `1000020`，通用版）。
+- 包名：`com.keytour.carkey`；版本：`0.6.13`（versionCode `1000021`，通用版）。
 - 正式签名：使用你自己的 keystore，不要把 `*.jks / *.p12 / signing.properties` 提交到仓库（`.gitignore` 已忽略）。
 - 公开发行包请使用 release 构建（`./gradlew :app:assembleRelease`，`android:debuggable=false`）；`assembleDebug` 产物仅用于本地调试，请勿对外分发。
 - 更多说明见 [docs/BUILD.md](docs/BUILD.md)。

@@ -34,7 +34,8 @@ object Car360 {
   return if(light) "black" else "silver"
  }
  fun setColor(context: Context,value: String) {require(value in NAMES);prefs(context).edit().putString("car360Color",value).apply()}
- fun enabled(context: Context):Boolean=prefs(context).getBoolean("car360Enabled",true)
+ /** 360° 车模默认关闭（首页显示静态山海 T2 车图），需要时在「车辆图片」页手动开启；仅本机存储。 */
+ fun enabled(context: Context):Boolean=prefs(context).getBoolean("car360Enabled",false)
  fun setEnabled(context: Context,value: Boolean) {prefs(context).edit().putBoolean("car360Enabled",value).apply()}
  /** 角度（度）归一到对应帧序号（0..35）。 */
  fun indexFor(degrees: Float):Int=(((degrees%360f)+360f)%360f/DEGREES).roundToInt()%FRAMES
