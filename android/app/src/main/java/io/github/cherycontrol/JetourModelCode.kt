@@ -5,11 +5,14 @@ import java.util.Locale
 
 object JetourModelCode {
  private val placeholders=setOf("0","65535","0xffff","unknown","null")
- /** 官方云端 modelCode：字符串或数值均可，沿用 SDK rawBody 的可打印 ASCII、≤128 字符约束。 */
+ /**
+  * 官方云端 modelCode：字符串或数值均可。与 SDK `STSP.rawBody().valid()` 对齐：仅要求 UTF-8 不超过 128 字节、
+  * 不含控制字符（<0x20）与 DEL（0x7F），因此**允许 0x20 空格**——山海 L9 的 permissions.modelCode 即为 `T1P PHEV`。
+  */
  fun parse(value:JSONObject):String? {
   val raw=when(val v=value.opt("modelCode")) {is String->v;is Number->v.toString();else->return null}
   val code=raw.trim()
-  return code.takeIf {it.isNotEmpty() && it.lowercase(Locale.ROOT) !in placeholders && it.length<=128 && it.all {ch->ch.code in 33..126}}
+  return code.takeIf {it.isNotEmpty() && it.lowercase(Locale.ROOT) !in placeholders && it.toByteArray(Charsets.UTF_8).size<=128 && it.none {ch->ch.code<32 || ch.code==127}}
  }
  /** Query permissions only when this authorized vehicle's list row has no usable code. */
  fun resolve(vin:String,row:JSONObject,permissions:()->JSONObject):String {
