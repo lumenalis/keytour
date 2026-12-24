@@ -11,14 +11,20 @@ class StudioCarView(context: Context,provider: String,vin: String,snapshot: JSON
  init {
   background=android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT)
   val prefs=context.getSharedPreferences("studio_wheel_anchors",Context.MODE_PRIVATE)
-  val image=ImageView(context).apply {val custom=VehicleStickers.load(context,provider,vin)?.let {removeStudioBackground(it)};if(custom!=null)setImageBitmap(custom) else setImageResource(defaultImage(provider,ui.light));scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription="爱车车图"}
-  // 车图只做轻微拖动反馈；点按不再触发更换图片，避免首页误触。更换入口保留在 设置 / 扩展与工具 → 车辆图片。
-  addView(image,LayoutParams(-1,-1))
-  if(!calibrating) {var startX=0f;var startY=0f
-   image.setOnTouchListener {_,event->when(event.actionMasked) {
-    MotionEvent.ACTION_DOWN->{startX=event.rawX;startY=event.rawY;true}
-    MotionEvent.ACTION_MOVE->{image.translationX=((event.rawX-startX)*.08f).coerceIn(-ui.dp(12).toFloat(),ui.dp(12).toFloat());image.translationY=((event.rawY-startY)*.04f).coerceIn(-ui.dp(6).toFloat(),ui.dp(6).toFloat());true}
-    MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL->{image.animate().translationX(0f).translationY(0f).setDuration(220).start();true};else->false}
+  val custom=VehicleStickers.load(context,provider,vin)?.let {removeStudioBackground(it)}
+  if(custom==null && provider=="jetour" && Car360.enabled(context)) {
+   // 捷途默认车图：本地 360° 序列帧车模，横向拖动旋转；导入自定义照片后仍显示静态照片。
+   addView(Car360View(context,Car360.color(context)),LayoutParams(-1,-1))
+  } else {
+   val image=ImageView(context).apply {if(custom!=null)setImageBitmap(custom) else setImageResource(defaultImage(provider,ui.light));scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription="爱车车图"}
+   // 车图只做轻微拖动反馈；点按不再触发更换图片，避免首页误触。更换入口保留在 设置 / 扩展与工具 → 车辆图片。
+   addView(image,LayoutParams(-1,-1))
+   if(!calibrating) {var startX=0f;var startY=0f
+    image.setOnTouchListener {_,event->when(event.actionMasked) {
+     MotionEvent.ACTION_DOWN->{startX=event.rawX;startY=event.rawY;true}
+     MotionEvent.ACTION_MOVE->{image.translationX=((event.rawX-startX)*.08f).coerceIn(-ui.dp(12).toFloat(),ui.dp(12).toFloat());image.translationY=((event.rawY-startY)*.04f).coerceIn(-ui.dp(6).toFloat(),ui.dp(6).toFloat());true}
+     MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL->{image.animate().translationX(0f).translationY(0f).setDuration(220).start();true};else->false}
+    }
    }
   }
 

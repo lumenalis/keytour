@@ -20,14 +20,15 @@
 
 - [x] **车辆身份**：删除按 VIN 特判的逻辑（`JetourDisplayName` 中不再有固定 VIN）、删除所有真实 VIN；
 - [x] **钥匙材料 / 抓包**：删除 `vck_vectors.json` 及测试中的固定 VIN；`VckProtoTest` 的向量用例缺少文件时自动跳过；
-- [x] **车图素材**：v0.1.0 清理时删除了作者实车照片 `studio_t2.png`；v0.3.0 起按作者要求换回**第一版自用版的捷途山海 T2 车型示意图**（透明底黑车，`res/drawable-nodpi/studio_t2.png`，635,797 B）作为默认车图，并开放使用者自定义本机车辆图片；该示意图仅作兼容车型展示，不含 VIN、车牌或任何个人车辆信息，商标与车型形象归权利人所有（见 `THIRD_PARTY_NOTICES.txt` 第 4 节）；
+- [x] **车图素材**：v0.1.0 清理时删除了作者实车照片 `studio_t2.png`；v0.3.0 起按作者要求换回**第一版自用版的捷途山海 T2 车型示意图**（透明底黑车，`res/drawable-nodpi/studio_t2.png`，635,797 B）作为默认车图，并开放使用者自定义本机车辆图片；该示意图仅作兼容车型展示，不含 VIN、车牌或任何个人车辆信息，商标与车型形象归权利人所有（见 `THIRD_PARTY_NOTICES.txt` 第 5 节）；
 - [x] **本机配置**：删除 `android/local.properties`、`gradle.properties` 中的本机 JDK 与代理配置、`android/.gradle`、`android/.kotlin`、所有 `build/` 目录；
 - [x] **示例地址与文案**：内网地址示例改为 `http://你的后端地址:8899`；删除「自研 / 山海车控」等个人版本字样；
 - [x] **上游作者个人信息**：删除赞助页、收款人姓名、抖音主页、QQ 群、作者实测库页面与相关单测（`AuthorSupport` / `AuthorSponsorActivity` / `SupporterBoardActivity` / `SupporterFeed` / `SponsorImageProvider` / `VehicleReportsActivity`）；
 - [x] **第三方后端依赖**：删除应用内在线更新（上游作者的部署域名）与工程模式密码在线计算（上游接入的第三方计算服务，会把 VIN 发给第三方），并将 `AppUpdateProtocol.digest` 提取为本地工具 `Hashing.sha256Hex`；
 - [x] **标识符**：布局格式标识由上游域名前缀改为 `com.keytour.carkey.home-layout`；包名改为 `com.keytour.carkey`；应用名「钥途」；原创矢量图标；
 - [x] **权限精简**：移除 QQ 群跳转 `queries`；`REQUEST_INSTALL_PACKAGES` 在 0.6.2 自建应用内更新时重新引入，仅用于把校验通过的更新包交给系统安装器（需使用者授权，不会静默安装）；
-- [x] **品牌声明**：仅在兼容说明与必要文案中保留「捷途」；删除一切官方素材与「官方合作」暗示。
+- [x] **360° 车模序列帧（0.6.10，已由维护者确认接受）**：`assets/car360/<color>/001..036.webp`（5 色 × 36 帧，960×419，约 9.1 MB）由捷途官网「2026 款旅行者」360° 展示页的公开序列帧裁切、缩放、重压而来，画面含车身造型、格栅字母与「旅行者」牌照字样；该素材不属 MIT 许可范围，与下方「删除一切官方素材」相冲突。**2026-12-24 维护者确认随公开版发布并自行承担版权风险**（RISK-ACCEPTED，若后期收到权利主张则移除 360 序列帧、回退为静态自绘车图，并同步清理公开站的对应 APK）。须继续保留 `THIRD_PARTY_NOTICES.txt` 第 5 节声明与下载页脚注；
+- [x] **品牌声明**：仅在兼容说明与必要文案中保留「捷途」；删除一切官方素材与「官方合作」暗示（360° 车模序列帧为上述唯一例外，见上一条待确认项）。
 
 ## B. 通用化改造
 

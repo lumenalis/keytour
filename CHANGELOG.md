@@ -2,6 +2,23 @@
 
 本项目遵循语义化版本。日期为发布或提交日期。
 
+## [0.6.10] - 2026-12-24
+
+### 修复（部分捷途车型如山海 L9 无法云控）
+- `JetourModelCode.parse` 放宽为与官方 SDK `STSP.rawBody` 一致的校验：`modelCode` 可为字符串或数值，trim 后非空、长度 ≤ 128、仅可见 ASCII（33..126），仍拒绝 `0` / `65535` / `0xffff` / `unknown` / `null` 占位值；山海 L9 在车辆列表与 `getVehFuns` 均未给出旧规则认可的代码，导致提交前直接抛“车辆列表和权限接口均未返回有效车型代码”，全程没有发出 `remoteControl` 请求。
+- `JetourModelCode.resolve` 失败前记录 `jetour.model_code.unresolved`：车辆列表与权限接口两处 `modelCode` 是否存在、类型、原值片段（截断 64 字）及权限接口前 24 个字段名，用于后续适配少见车型。
+- `JetourVehicleService.receipt` 新增 `jetour.command.receipt` 日志（status / message / reasons / elapsed_ms），受理后云端执行失败可直接从日志读到原因。
+- 测试：`JetourModelCodeTest` 更新并补充数字型、可打印 ASCII、长度与占位值用例。
+
+### 新增（首页 360° 旋转车模）
+- 新增 `Car360View`（本地序列帧车模）：36 帧 × 10°，横向拖动旋转（半屏宽 = 180°）、松手惯性衰减、静止 420 ms 一帧自转；横向拖动起手才请求父容器不拦截，纵向滑动照常滚动页面；视图不可见或销毁时停止定时器与解码。
+- 素材：`assets/car360/<color>/001..036.webp`，5 色（black / gray / silver / white / blue），由 `jetour-360` 的 1920×1080 透明序列帧统一裁切（去掉四周透明留白）并缩至 960×419、WebP q80，合计约 9.1 MB，APK 由 3.7 MB 增至 13.3 MB；解码在单线程守护线程池完成，`LruCache` 上限 16 MB（约 10 帧）。
+- `StudioCarView`：捷途且未导入自定义照片且未关闭 360° 车模时使用 `Car360View`，否则维持原静态 `ImageView` 与拖动回弹反馈。
+- `VehicleStickerActivity`：预览改用可旋转的 `Car360View`，新增 5 色切换芯片、360° 车模开关；设置写入 `appearance` 偏好（`car360Color` / `car360Enabled`），由 `MainActivity.onResume` 的偏好指纹自动触发首页重绘。
+- 默认车色跟随主题：浅色主题极夜黑、深色主题雪山银（未手动选择时生效）。
+- 测试：新增 `Car360Test`（角度→帧序号换算、边界、配色表）。
+- 版本号 `0.6.10`（versionCode `1000018`）；已发布公开站与 GitHub Release（含 360 序列帧素材，维护者已确认承担版权风险，见 `docs/OPEN_SOURCE_CHECKLIST.md`）。
+
 ## [0.6.9] - 2026-12-23
 
 ### 回滚（首页车辆展示还原为 0.6.5 静态车图）

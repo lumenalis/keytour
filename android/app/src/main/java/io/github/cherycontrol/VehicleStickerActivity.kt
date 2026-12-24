@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.content.Intent
 import android.content.Context
 import android.graphics.*
+import android.view.Gravity
 import android.widget.*
 import java.io.File
 
@@ -43,9 +44,38 @@ class VehicleStickerActivity: Activity() {
   val head=ui.row();head.addView(ui.iconButton(R.drawable.ic_back,"返回") {finish()});ui.gap(head,12);head.addView(ui.text("车辆图片",23f,ui.white,true));body.addView(head);ui.space(body,20)
   ui.label(body,intent.getStringExtra("name") ?: "当前车辆",17f);ui.space(body,16)
   val preview=ui.panel(14,ui.tileSurface,18)
-  preview.addView(ImageView(this).apply {scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription="车辆图片预览";val image=VehicleStickers.load(this@VehicleStickerActivity,provider,vin);if(image!=null)setImageBitmap(image) else setImageResource(StudioCarView.defaultImage(provider,ui.light))},LinearLayout.LayoutParams(-1,ui.dp(180)))
+  val custom=VehicleStickers.load(this,provider,vin)
+  val rotating=custom==null && provider=="jetour" && Car360.enabled(this)
+  if(rotating) preview.addView(Car360View(this,Car360.color(this)),LinearLayout.LayoutParams(-1,ui.dp(180)))
+  else preview.addView(ImageView(this).apply {scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription="车辆图片预览";if(custom!=null)setImageBitmap(custom) else setImageResource(StudioCarView.defaultImage(provider,ui.light))},LinearLayout.LayoutParams(-1,ui.dp(180)))
   body.addView(preview);ui.space(body,16)
-  ui.label(body,"默认使用内置的捷途山海 T2 车图。也可以导入自己的车辆照片：支持单帧 PNG / JPEG，不超过 2 MB，宽高不超过 4096；建议横向车辆图，纯色或透明背景会自动去底。图片按最长边缩至 512 像素，每辆车独立保存在本机，不上传。",14f,ui.secondary);ui.space(body,20)
+  if(provider=="jetour") {
+   ui.label(body,"360° 车模",15f,ui.white,true);ui.space(body,6)
+   ui.label(body,when {
+    custom!=null->"已使用你导入的车辆照片，首页静态展示；点下方「恢复默认」可回到 360° 车模。"
+    rotating->"首页与上方预览可左右拖动旋转（36 帧实车序列），松手有惯性，静止时缓慢自转。"
+    else->"已关闭 360° 车模，首页显示静态山海 T2 车图。"
+   },14f,ui.secondary);ui.space(body,10)
+   if(rotating) {
+    for(row in Car360.COLORS.chunked(3)) {
+     val line=ui.row()
+     for((key,name) in row) {
+      val selected=Car360.color(this)==key
+      line.addView(ui.text(name,13f,if(selected) ui.accentText else ui.white,selected).apply {
+       gravity=Gravity.CENTER;minHeight=ui.dp(40);minWidth=ui.dp(70);setPadding(ui.dp(10),ui.dp(7),ui.dp(10),ui.dp(7))
+       background=ui.shape(if(selected) ui.mint else ui.card,12,if(selected) Color.TRANSPARENT else ui.border)
+       contentDescription="车模颜色 $name"+(if(selected) "，已选中" else "")
+       setOnClickListener {if(!busy && !selected) {Car360.setColor(this@VehicleStickerActivity,key);changed();message="已切换车模颜色：$name";render()}}
+      });ui.gap(line,8)
+     }
+     body.addView(line);ui.space(body,8)
+    }
+   }
+   body.addView(ui.action(if(Car360.enabled(this)) "关闭 360° 车模，改用静态车图" else "开启 360° 车模",false,!busy) {
+    val next=!Car360.enabled(this@VehicleStickerActivity);Car360.setEnabled(this@VehicleStickerActivity,next);changed();message=if(next) "已开启 360° 车模" else "已关闭 360° 车模，首页改为静态车图";render()
+   });ui.space(body,12)
+  }
+  ui.label(body,"捷途默认使用内置的山海 T2 360° 车模（关闭后为静态车图）。也可以导入自己的车辆照片：支持单帧 PNG / JPEG，不超过 2 MB，宽高不超过 4096；建议横向车辆图，纯色或透明背景会自动去底。图片按最长边缩至 512 像素，每辆车独立保存在本机，不上传。",14f,ui.secondary);ui.space(body,20)
   body.addView(ui.action("从相册 / 文件选择图片",true,!busy) {startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {type="image/*";addCategory(Intent.CATEGORY_OPENABLE)},42)});ui.space(body,12)
   body.addView(ui.action(defaultLabel(),false,!busy) {VehicleStickers.file(this,provider,vin).delete();changed();message=if(provider=="jetour") "已恢复默认山海 T2 车图" else "已恢复默认车图";render()});ui.space(body,12);ui.label(body,message,14f,ui.secondary)
  }

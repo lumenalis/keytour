@@ -95,7 +95,14 @@ class JetourVehicleService(private val context:Context):VehicleGateway {
  fun setControlCode(vin:String,code:String?):Boolean {check(vehicles().any {it.optString("vin")==vin});require(code==null || Regex("[0-9]{6}").matches(code));store.write(codeKey(vin),code);DiagnosticLog.current?.record("jetour.control_code.saved",JSONObject().put("configured",code!=null).put("length",code?.length ?: 0));return if(code!=null) pushControlCode(code) else false}
  /** 把同一六位车控密码同步给可选的 jetour-car 自建后端（仅用于解锁/上锁云控兜底；充电停充已直接走官方云端）；只发服务端、不写日志、不回显。 */
  private fun pushControlCode(code:String):Boolean=try {io.github.cherycontrol.jetourble.KeyManager.init(context);val cfg=io.github.cherycontrol.jetourble.KeyManager.config();if(cfg.serverUrl.isBlank()) false else {val r=io.github.cherycontrol.jetourble.CloudClient(cfg.serverUrl,cfg.token).setPcode(code);val ok=r.optBoolean("ok",false)&&r.optInt("httpCode",200) in 200..299;DiagnosticLog.current?.record("jetour.control_code.synced",JSONObject().put("ok",ok));ok}} catch(e:Throwable){DiagnosticLog.current?.record("jetour.control_code.synced",JSONObject().put("ok",false));false}
- override fun receipt(wait:Boolean):CommandResult {val t=pending ?: error("没有待确认指令");check(t.seq.isNotBlank()) {"未取得回执编号，请核实车况，禁止重发"};return (if(wait)c().waitForCommand(t) else c().commandResult(t)).also {if(it.status in setOf("success","failed"))clear()}}
+ override fun receipt(wait:Boolean):CommandResult {
+  val t=pending ?: error("没有待确认指令");check(t.seq.isNotBlank()) {"未取得回执编号，请核实车况，禁止重发"}
+  val started=System.nanoTime()/1_000_000
+  return (if(wait)c().waitForCommand(t) else c().commandResult(t)).also {
+   DiagnosticLog.current?.record("jetour.command.receipt",JSONObject().put("vin",t.vin).put("seq",t.seq).put("action",t.action).put("status",it.status).put("message",it.message.take(240)).put("reasons",it.reasons).put("elapsed_ms",System.nanoTime()/1_000_000-started))
+   if(it.status in setOf("success","failed"))clear()
+  }
+ }
  override fun dismissPending(expected:CommandTicket) {check(pending==expected);clear()}
  override fun logout() {store.write("jetour.session",null);session=null;client=null;cars=emptyList()}
  companion object {
