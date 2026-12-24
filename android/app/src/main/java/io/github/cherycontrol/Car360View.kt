@@ -21,6 +21,8 @@ import kotlin.math.roundToInt
 /** 本地 360° 车模外观设置：颜色与开关仅影响本机展示，不参与车控。 */
 object Car360 {
  const val FRAMES=36
+ /** 打开时停靠的默认角度：第 34 帧（前右 3/4 视角，接近原静态车图朝向）。 */
+ const val DEFAULT_INDEX=33
  private const val DEGREES=360f/FRAMES
  val COLORS=listOf("black" to "极夜黑","gray" to "公路灰","silver" to "雪山银","white" to "冰川白","blue" to "深海蓝")
  private val NAMES=COLORS.map {it.first}.toSet()
@@ -50,7 +52,7 @@ class Car360View(context: Context,private val color: String):View(context) {
  private val touchSlop=ViewConfiguration.get(context).scaledTouchSlop
  private var shown:Bitmap?=null
  private var wanted=-1
- private var angle=0f
+ private var angle=Car360.DEFAULT_INDEX*360f/Car360.FRAMES
  private var dragging=false
  private var downX=0f
  private var downY=0f
