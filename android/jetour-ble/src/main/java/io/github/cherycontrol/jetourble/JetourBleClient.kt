@@ -50,6 +50,12 @@ class JetourBleClient(
         fun onRssi(rssi: Int, avg: Double, zone: Int, sent: Boolean, pepsSent: Int)
         /** 每来一个 RSSI 样本回调一次（约 10Hz）：fastAvg 为最近约 0.8 秒截尾快均值，供走近判定。 */
         fun onSample(rssi: Int, avg: Double, fastAvg: Double) {}
+
+        /**
+         * A 认证被车端拒绝（status 非 0，如 0x0e）时在握手线程同步回调。
+         * 返回 true 表示上层已接管恢复流程（如正在自动重拉离线钥匙），本次失败后不要立即自动重连。
+         */
+        fun onAuthRejected(status: Int, raw: String): Boolean = false
     }
 
     enum class State { IDLE, WAITING, SCANNING, CONNECTING, DISCOVERING, HANDSHAKING, READY, AUTH_ONLY, DISCONNECTED, ERROR }
@@ -653,7 +659,8 @@ class JetourBleClient(
         try {
             setState(State.HANDSHAKING, "H 握手")
             tHandshakeStart = System.currentTimeMillis()
-            notifyQ.clear()
+            val stale = drainNotifyQ()
+            if (stale > 0) log("· 握手开始前丢弃 $stale 个残留通知")
             if (step("H 握手", VckProto.CMD_H, "48", 900) == null) throw IllegalStateException("H 无响应")
             if (step("Y 同步", VckProto.CMD_Y, "59", 900) == null) throw IllegalStateException("Y 无响应")
             val iResp = step("I 读车辆信息", VckProto.CMD_I, "49", 1000) ?: throw IllegalStateException("I 无响应")
@@ -663,7 +670,20 @@ class JetourBleClient(
             log("车端 tRnd=${info.tRnd}  SEID=${info.seid}")
             val aFrame = VckProto.computeAFrame(mat, info.tRnd)
             val ar = step("A 认证（现算）", aFrame, "41", 1200) ?: throw IllegalStateException("A 无响应")
-            if (VckProto.parseAStatus(ar) != 0) throw IllegalStateException("A 认证被拒：$ar")
+            val aStatus = VckProto.parseAStatus(ar)
+            if (aStatus != 0) {
+                val code = "0x%02x".format(aStatus)
+                if (aStatus == 0x0e) {
+                    val taken = listener.onAuthRejected(aStatus, ar)
+                    log("✗ A 认证被拒 status=$code（车端不认可本机当前离线钥匙/会话）${if (taken) " → 已交由上层自动重拉离线钥匙" else ""}")
+                    throw IllegalStateException(
+                        if (taken) "A 认证被拒 $code（车端不认可本机当前离线钥匙，正在自动重拉离线钥匙）"
+                        else "A 认证被拒 $code（车端不认可本机当前离线钥匙：可能被官方 App/其他钥匙占用或车端钥匙状态已变）"
+                    )
+                }
+                log("✗ A 认证被拒 status=$code")
+                throw IllegalStateException("A 认证被拒 $code：$ar")
+            }
             log("✅ A 认证通过：$ar")
             if (authOnlyRequested) {
                 setState(State.AUTH_ONLY, "只认证通过（未建会话，车机约 5s 后断开）")
@@ -709,6 +729,9 @@ class JetourBleClient(
         while (attempt <= retries) {
             attempt++
             val suffix = if (attempt > 1) "（重发 ${attempt - 1}）" else ""
+            // 发送前清掉此前遗留的通知：避免把上一步/上一次重发的陈旧响应（如旧 I 帧）当成本步回复
+            val stale = drainNotifyQ()
+            if (stale > 0) log("· $label 发送前丢弃 $stale 个陈旧通知")
             if (writeHex(hex)) {
                 log("→ $label $suffix${abbrev(hex)}")
                 val r = waitForCmd(expectCmd, timeoutMs)
@@ -723,6 +746,13 @@ class JetourBleClient(
             if (attempt <= retries) Thread.sleep(60)
         }
         return null
+    }
+
+    /** 丢弃通知队列里已到达但尚未被读取的帧，返回丢弃数量。 */
+    private fun drainNotifyQ(): Int {
+        var n = 0
+        while (notifyQ.poll() != null) n++
+        return n
     }
 
     private fun waitForCmd(cmd: String, timeoutMs: Long): String? {
@@ -1006,8 +1036,15 @@ class JetourBleClient(
         hex.startsWith("48") && hex.length >= 4 -> "   [H 握手响应]"
         hex.startsWith("59") && hex.length >= 4 -> "   [Y 同步响应]"
         hex.startsWith("49") && hex.length > 8 -> "   [I 车机信息]"
-        hex.startsWith("41") && hex.length >= 6 ->
-            "   [A 认证响应]" + (if (runCatching { VckProto.parseAStatus(hex) }.getOrNull() == 0) "（成功）" else "（失败）")
+        hex.startsWith("41") && hex.length >= 6 -> {
+            val st = runCatching { VckProto.parseAStatus(hex) }.getOrNull()
+            when (st) {
+                0 -> "   [A 认证响应]（成功）"
+                0x0e -> "   [A 认证响应]（被拒 0x0e：车端不认可当前离线钥匙/会话）"
+                null -> "   [A 认证响应]（失败）"
+                else -> "   [A 认证响应]（失败 status=0x%02x）".format(st)
+            }
+        }
         hex.startsWith("53") ->
             if (hex.length >= 4 && hex.substring(2, 4) == "01") "   [S 帧被拒]" else "   [S_Ack 会话应答]"
         hex.startsWith("43") ->

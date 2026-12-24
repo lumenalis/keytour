@@ -180,6 +180,9 @@ class VckProtoTest {
         assertEquals(0, VckProto.parseAStatus("410100"))
         assertEquals(1, VckProto.parseAStatus("410101"))
         assertEquals(0, VckProto.parseAStatus("410100aabb"))
+        // L9 实测失败帧：A 认证被车端拒绝 0x0e，且同样按 payload 取状态字节、不依赖总长度
+        assertEquals(0x0e, VckProto.parseAStatus("41010e"))
+        assertEquals(0x0e, VckProto.parseAStatus("41040e445566"))
         // C 应答只认命令首字节 43 与 16 字节密文，长度字节不写死
         val sk = "00".repeat(32)
         val ssc = "11".repeat(16)

@@ -12,6 +12,9 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
+/** 0x0e 自动重拉离线钥匙限频状态（上次时间 / 当日次数）的本地偏好文件名。 */
+private const val REFRESH_PREFS = "jetour_ble_refresh"
+
 /**
  * 蓝牙数字钥匙总控：连接生命周期、钥匙材料下发、手动解锁/上锁（BLE 优先 + 云控兜底）、
  * 无感状态机（走近自动解锁 / 远离自动上锁）、日志环形缓冲。UI 只需轮询/订阅本对象。
@@ -52,6 +55,10 @@ object KeyManager {
     private var farSince = 0L                        // 已锁车 + RSSI 持续远距的起始时间
     @Volatile private var linkGen = 0
     private var lastAutoAt = 0L
+    // 0x0e 自动重拉离线钥匙（限频见 KeyRefreshPolicy）
+    private val refreshLock = Any()
+    @Volatile private var refreshInFlight = false
+    private var refreshSeq = 0
     private var autoState = AutoRecovery.State()
     // 自动解锁失败后 2.5 秒重试（不必等满整段冷却）；自动上锁失败仍按冷却间隔重试
     private val unlockFailRetryAt = java.util.concurrent.atomic.AtomicLong(0L)
@@ -199,6 +206,119 @@ object KeyManager {
         }
     }
 
+    // ======================= 0x0e 自动重拉离线钥匙 =======================
+
+    private fun isRefreshInFlight(): Boolean = synchronized(refreshLock) { refreshInFlight }
+
+    private fun currentVin(): String {
+        val fromCfg = cfg?.vin?.trim()?.uppercase().orEmpty()
+        if (fromCfg.length == 17) return fromCfg
+        return secure?.material()?.material?.vin?.trim()?.uppercase().orEmpty()
+    }
+
+    private fun loadRefreshPolicy(): KeyRefreshPolicy.State {
+        val c = app ?: return KeyRefreshPolicy.State()
+        val p = c.getSharedPreferences(REFRESH_PREFS, Context.MODE_PRIVATE)
+        return KeyRefreshPolicy.State(
+            dayKey = p.getString("day", "") ?: "",
+            count = p.getInt("count", 0),
+            lastAt = p.getLong("lastAt", 0L)
+        )
+    }
+
+    private fun saveRefreshPolicy(s: KeyRefreshPolicy.State) {
+        val c = app ?: return
+        c.getSharedPreferences(REFRESH_PREFS, Context.MODE_PRIVATE).edit()
+            .putString("day", s.dayKey)
+            .putInt("count", s.count)
+            .putLong("lastAt", s.lastAt)
+            .commit()
+    }
+
+    /**
+     * A 认证被车端拒绝（0x0e：车端不认可本机当前离线钥匙/会话）。
+     * 在握手线程同步调用：允许重拉时立即占用 `refreshInFlight` 并异步拉取，返回 true 让上层接管后续重连节奏；
+     * 未接入重拉或已限频时返回 false（按常规节奏重连）。
+     */
+    private fun handleAuthRejected(status: Int, raw: String): Boolean {
+        if (status != 0x0e) return false
+        val handler = OfflineKeyRefresh.handler
+        if (handler == null) {
+            addLog("⚠ A 认证被拒 0x0e：车端不认可本机当前离线钥匙；未接入自动重拉（请先登录捷途账号），稍后重试或先用官方 App 激活钥匙")
+            return false
+        }
+        val vin = currentVin()
+        if (vin.length != 17) {
+            addLog("⚠ A 认证被拒 0x0e：缺少 17 位 VIN，无法自动重拉离线钥匙")
+            return false
+        }
+        val now = System.currentTimeMillis()
+        if (!KeyRefreshPolicy.allowed(loadRefreshPolicy(), now)) {
+            addLog("⚠ A 认证被拒 0x0e：自动重拉离线钥匙已限频（间隔 10 分钟、每天最多 ${KeyRefreshPolicy.MAX_PER_DAY} 次），本次不重拉；请稍后重试或先用官方 App 解锁/激活钥匙")
+            return false
+        }
+        var seq = -1
+        synchronized(refreshLock) {
+            if (refreshInFlight) {
+                addLog("0x0e：已在进行自动重拉离线钥匙，等待结果…")
+                return true
+            }
+            refreshInFlight = true
+            refreshSeq++
+            seq = refreshSeq
+        }
+        val rl = KeyRefreshPolicy.next(loadRefreshPolicy(), now)
+        saveRefreshPolicy(rl)
+        addLog("⚠ A 认证被拒 0x0e：车端不认可本机当前离线钥匙 → 自动从云端重拉本车离线钥匙（今日第 ${rl.count}/${KeyRefreshPolicy.MAX_PER_DAY} 次）…")
+        io.execute {
+            val r = try {
+                handler.pull(vin)
+            } catch (e: Throwable) {
+                OfflineKeyRefresh.Result(false, false, "", e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName)
+            }
+            main.post { onRefreshFinished(seq, r) }
+        }
+        main.postDelayed({
+            val timedOut = synchronized(refreshLock) {
+                if (refreshSeq == seq && refreshInFlight) { refreshInFlight = false; refreshSeq++; true } else false
+            }
+            if (timedOut) {
+                addLog("⚠ 自动重拉离线钥匙超时（${KeyRefreshPolicy.PULL_TIMEOUT_MS / 1000} 秒无结果），改按常规重连")
+                if (keepAlive && state != "READY") scheduleReconnect(linkGen)
+            }
+        }, KeyRefreshPolicy.PULL_TIMEOUT_MS)
+        return true
+    }
+
+    private fun onRefreshFinished(seq: Int, r: OfflineKeyRefresh.Result) {
+        val valid = synchronized(refreshLock) {
+            if (refreshSeq == seq && refreshInFlight) {
+                refreshInFlight = false; refreshSeq++; true
+            } else false
+        }
+        if (!valid) return
+        if (!r.ok) {
+            addLog("✗ 自动重拉离线钥匙失败：${r.message.ifBlank { "未知错误" }}")
+            if (keepAlive && state != "READY") scheduleReconnect(linkGen)
+            return
+        }
+        val keyId = r.keyId.ifBlank { "—" }
+        val wait = KeyRefreshPolicy.RECONNECT_DELAY_MS / 1000
+        if (r.changed) {
+            addLog("✓ 已重拉离线钥匙（keyId=$keyId，材料已更新）→ $wait 秒后用新材料重连")
+        } else {
+            addLog("⚠ 已重拉离线钥匙但材料未变化（keyId=$keyId）：问题可能在车端钥匙状态/会话被官方 App 或其他钥匙占用；$wait 秒后重连一次，若仍 0x0e 请先用官方 App 解锁/激活，或关闭官方 App 蓝牙钥匙后再试")
+        }
+        if (!keepAlive) return
+        val gen = linkGen
+        main.postDelayed({
+            if (!keepAlive || gen != linkGen || state == "READY") return@postDelayed
+            val ex = secure?.material() ?: return@postDelayed
+            reconnectAttempts = 0
+            launch(ex, authOnly = false)
+        }, KeyRefreshPolicy.RECONNECT_DELAY_MS)
+    }
+
     // ======================= 驾驶窗口（启动区） =======================
 
     /** 解锁成功 → 驾驶窗口开（车机看到启动区，允许启动）；上锁成功/断开 → 关闭恢复 RSSI 分档。 */
@@ -264,9 +384,16 @@ object KeyManager {
                     driveMode = false
                     farSince = 0L
                     if (s == JetourBleClient.State.DISCONNECTED) onLinkLost()
-                    if (keepAlive) scheduleReconnect(myGen)
+                    if (keepAlive) {
+                        if (isRefreshInFlight()) addLog("正在自动重拉离线钥匙，暂缓重连…")
+                        else scheduleReconnect(myGen)
+                    }
                 }
                 notifyObservers()
+            }
+            override fun onAuthRejected(status: Int, raw: String): Boolean {
+                if (!alive()) return false
+                return handleAuthRejected(status, raw)
             }
             override fun onLog(line: String) { if (alive()) addLog(line) }
             override fun onRssi(r: Int, a: Double, z: Int, sent: Boolean, peps: Int) {

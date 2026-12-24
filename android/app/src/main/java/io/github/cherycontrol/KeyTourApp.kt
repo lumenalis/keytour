@@ -1,9 +1,11 @@
 package io.github.cherycontrol
 
 import android.app.Application
+import io.github.cherycontrol.jetourble.OfflineKeyRefresh
+import io.github.cherycontrol.jetourble.SecurePrefs
 
 /**
- * 应用入口：只做与账号无关的本地默认值初始化。
+ * 应用入口：只做与账号无关的本地默认值初始化，并注册 0x0e 自动重拉离线钥匙的扩展点。
  * 纯电续航折算基准（ev_full_km）因车型/电池版本而异，默认 206 km，用户可在「蓝牙数字钥匙 → 设置」中修改。
  */
 class KeyTourApp : Application() {
@@ -11,5 +13,33 @@ class KeyTourApp : Application() {
         super.onCreate()
         val km = getSharedPreferences("preferences", MODE_PRIVATE).getInt("ev_full_km", 206).coerceIn(50, 1200)
         VehiclePresentation.evFullKm = km.toDouble()
+        OfflineKeyRefresh.handler = OfflineKeyRefresh.Handler { vin -> refreshOfflineKey(vin) }
+    }
+
+    /**
+     * 0x0e（车端不认可当前离线钥匙）时，用当前登录的本人账号重新拉取本车离线钥匙：
+     * 官方 `getPullOfflineVk` 原始字段 → 本地派生 → 与本机已存材料比较，有变化才覆盖保存（仅本机加密）。
+     * 不含云端账号/密钥内置逻辑，未登录或车辆不属于当前账号时直接失败返回。
+     */
+    private fun refreshOfflineKey(vin: String): OfflineKeyRefresh.Result {
+        return try {
+            val raw = VehicleProviders.service(applicationContext).pullOfflineKeyMaterial(vin)
+            val parsed = KeyMaterialImport.parse(raw.toString(), vin)
+            val prefs = SecurePrefs(applicationContext)
+            val old = prefs.material()
+            // 云端离线钥匙响应不含车机蓝牙名/MAC：保留本机已选好的值
+            if (parsed.optString("bleName").isBlank() && old?.bleName?.isNotBlank() == true) parsed.put("bleName", old.bleName)
+            if (parsed.optString("bleMac").isBlank() && old?.bleMac?.isNotBlank() == true) parsed.put("bleMac", old.bleMac)
+            val changed = old == null ||
+                old.keyId != parsed.optString("keyId") ||
+                old.material.vckKeyHex != parsed.optString("vckKey") ||
+                old.material.dfHex != parsed.optString("df") ||
+                old.material.eDFHex != parsed.optString("eDF") ||
+                old.material.vckinfoHex != parsed.optString("vckinfo")
+            if (changed) prefs.saveMaterial(parsed)
+            OfflineKeyRefresh.Result(true, changed, parsed.optString("keyId"), "")
+        } catch (e: Throwable) {
+            OfflineKeyRefresh.Result(false, false, "", e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName)
+        }
     }
 }

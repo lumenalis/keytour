@@ -2,6 +2,23 @@
 
 本项目遵循语义化版本。日期为发布或提交日期。
 
+## [0.6.12] - 2026-12-24
+
+### 改进（0x0e：A 认证被车端拒绝时自动重拉离线钥匙）
+- `JetourBleClient`：A 认证响应状态非 0 时细分日志与文案；`0x0e` 触发 `Listener.onAuthRejected(status, raw)` 回调，由上层接管恢复；`describe()` 对 `41…0e` 标注「被拒 0x0e：车端不认可当前离线钥匙/会话」。
+- `KeyManager`：收到 `0x0e` 时用当前登录的本人账号自动重拉本车离线钥匙（经 `OfflineKeyRefresh.handler`）：重拉成功且材料有变化 → 6 秒后用新材料重连；材料未变化 → 6 秒后重连一次并在日志说明可能是车端钥匙状态/会话被官方 App 或其他钥匙占用；重拉失败/超时（20 秒）→ 记录原因并按常规重连。限频对齐官方 `AuthManager` 错误码 14 处理：两次至少间隔 10 分钟、每天最多 4 次（`SharedPreferences` 持久化，App 重启不清零）。
+- 新增 `KeyRefreshPolicy`（`allowed` / `next` 纯逻辑限频，`MIN_INTERVAL_MS=10 分钟`、`MAX_PER_DAY=4`、`RECONNECT_DELAY_MS=6 秒`、`PULL_TIMEOUT_MS=20 秒`）与 `OfflineKeyRefresh` 扩展点（`jetour-ble` 不依赖官方 SDK）。
+- `KeyTourApp` 注册 `OfflineKeyRefresh.handler`：`VehicleProviders.service(c).pullOfflineKeyMaterial(vin)`（官方 `getPullOfflineVk`）→ `KeyMaterialImport.parse` 本地派生 → 与 `SecurePrefs` 已存材料比较，有变化才覆盖保存，并保留本机 `bleName`/`bleMac`。
+- 未注册 handler、未登录账号、缺少 VIN 或已限频时返回 `false`，维持原有自动重连，并在日志给出明确提示。
+
+### 修复（握手每一步可能误用陈旧通知）
+- `JetourBleClient.step()` 在每次发送前 `drainNotifyQ()` 清空通知队列并记录丢弃数量；`handshake()` 开始时同样丢弃残留通知。避免上一步或重发遗留的旧响应（如旧 I 帧的 tRnd）被本步 `waitForCmd` 当作回复，导致用过期随机数计算 A 帧被车端以 `0x0e` 拒绝。
+- 未改动 `runCommand()` 既有的 `notifyQ.clear()`。
+
+### 测试
+- 新增 `KeyRefreshPolicyTest`（首次允许、10 分钟内拦截、间隔到点允许、每天 4 次上限、次日重置、时钟回拨不永久锁死）；`VckProtoTest` 补充 `41010e` 与多字节负载的 `0x0e` 解析用例（`jetour-ble` 单测 42 项 / 42 通过，含 6 项跳过）。
+- 版本号 `0.6.12`（versionCode `1000020`），内置 `release-notes-0.6.12.txt`。
+
 ## [0.6.11] - 2026-12-24
 
 ### 修复（360° 车模偏右 / 旋转晃动 / 打开是正前方）
