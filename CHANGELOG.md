@@ -2,6 +2,24 @@
 
 本项目遵循语义化版本。日期为发布或提交日期。
 
+## [0.6.15] - 2026-12-25
+
+### 改进（蓝牙页云控改走官方云端，彻底移除自建后端）
+- 新增 `jetour-ble/OfficialCloud.kt` 扩展点（`control(vin, kind)` / `state(vin)`）与 `KeyManager.cloudState()`；`KeyManager.cloudAction()` 改为调用 `OfficialCloud.handler`，不再依赖 `serverUrl/token`。`KeyTourApp` 注册实现：`VehicleProviders.service().submit(Action.UNLOCK/LOCK, vin, 24, 10)` + `receipt(true)`，复用登录会话、车型代码与六位控车密码；`state(vin)` 读取官方车况。
+- 删除 `jetour-ble/CloudClient.kt`、`BleConfig.serverUrl/token`、`KeyManager.fetchMaterial()`、`JetourVehicleService.pushControlCode()`（控车密码不再同步到任何自建后端；`setControlCode` 仅本机保存）。
+- `KeyActivity`：移除「服务地址 / API 令牌」输入、「保存并从自建后端获取材料（/vk）」按钮与相关说明；「云控解锁/上锁/状态」改为「云端解锁 / 云端上锁 / 云端车况」（车况按 SOC / 充电状态 / 车锁 / 纯电续航展示）；「远离自动上锁」描述更新为「蓝牙断开 10s 后仍连不上则由官方云端补上锁」。
+- 安全边界：`AndroidManifest.xml` 移除 `usesCleartextTraffic="true"`（不再需要访问自建 HTTP 后端）。
+
+### 修复（蓝牙断开后未自动补上锁的风险）
+- 旧逻辑两处缺陷导致补锁被跳过：① `cloudAction` 依赖自建后端，未配置时直接报「未配置服务端地址」；② `onLinkLost` 10 秒后检查 `autoLockState == "unlocked"`，但重连的 `launch()` 已把状态复位成 `unknown`。
+- 新增 `jetour-ble/CloudLockFallback.kt` 纯逻辑：`armedOnLinkLost`（断开瞬间处于 unlocked / lockRetryArmed 且开启「远离自动上锁」、服务仍常驻）、`stillNeeded`（未 READY 且未 locked）、`shouldWait`（正在连接/发现/握手时最多再观察 2 次、每次 5 秒）。
+- `KeyManager.onLinkLost()` + `scheduleCloudLock()`：断开时记录令牌并捕获判定；10 秒后仍未连上则由官方云端补上锁，失败 20 秒后再试 1 次，成功记 `✅ 自动：蓝牙断开后已由官方云端补上锁`；`startLink()` / `disconnect()` 会作废旧令牌，`launch()` 不再影响补锁判定。
+- 手动解锁/上锁 BLE 失败时始终尝试官方云端兜底（不再要求配置过后端）。
+
+### 测试
+- 新增 `CloudLockFallbackTest`（5 项：解锁/armed 才安排、关闭或手动断开或已锁不安排、重连复位后仍需补锁、READY/已锁跳过、重连中等待但不无限等待）；`jetour-ble` 单测 42 → 47 项（6 项跳过），`app` 276 项，全部通过。
+- 版本号 `0.6.15`（versionCode `1000023`），内置 `release-notes-0.6.15.txt`。
+
 ## [0.6.14] - 2026-12-24
 
 ### 修复（山海 L9 等车型报「车辆列表和权限接口均未返回有效车型代码」）

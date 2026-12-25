@@ -1236,7 +1236,7 @@ class MainActivity: Activity() {
             android.app.AlertDialog.Builder(this).setTitle("捷途控车密码").setView(input).setNegativeButton("取消",null).setPositiveButton("保存") {_,_->
                 val value=input.text.toString()
                 if(!Regex("[0-9]{6}").matches(value)) android.widget.Toast.makeText(this,"请输入六位数字",android.widget.Toast.LENGTH_SHORT).show()
-                else {val vin=car.getString("vin");VehicleExecution.executor.execute {val sync=runCatching {JetourVehicleService.shared(this).setControlCode(vin,value)}.getOrNull();runOnUiThread {android.widget.Toast.makeText(this,when {sync==null->"保存失败，请确认登录与车辆";sync==true->"控车密码已保存，并已同步到可选自建服务";else->"控车密码已保存（未配置自建服务或同步失败；仅影响可选解锁/上锁云控兜底）"},android.widget.Toast.LENGTH_LONG).show()}}}
+                else {val vin=car.getString("vin");VehicleExecution.executor.execute {val sync=runCatching {JetourVehicleService.shared(this).setControlCode(vin,value)}.getOrNull();runOnUiThread {android.widget.Toast.makeText(this,when {sync==null->"保存失败，请确认登录与车辆";sync==true->"控车密码已保存（仅本机加密保存，用于官方云端控车）";else->"控车密码已清除"},android.widget.Toast.LENGTH_LONG).show()}}}
             }.show()
         });ui.space(root,12)}
         sceneCard()
@@ -1249,7 +1249,7 @@ class MainActivity: Activity() {
         ui.label(root,"扩展与工具",14f,ui.secondary,true);ui.space(root,10)
         val tools=ui.panel(0)
         fun entry(title: String,detail: String,icon: Int=R.drawable.ic_info,open: ()->Unit) {tools.addView(ui.listRow(title,detail,icon,!busy,open));ui.line(tools,52)}
-        entry("蓝牙数字钥匙","BLE 解锁/上锁 · 走近自动解锁 · 可选云控兜底",R.drawable.ic_lock) {startActivity(Intent(this,KeyActivity::class.java).putExtra("vin",car.getString("vin")))}
+        entry("蓝牙数字钥匙","BLE 解锁/上锁 · 走近自动解锁 · 官方云端兜底",R.drawable.ic_lock) {startActivity(Intent(this,KeyActivity::class.java).putExtra("vin",car.getString("vin")))}
         entry("充电停充","按目标 SOC 经官方云端下发慢充时间窗 · 无需自建服务器",R.drawable.ic_power) {startActivity(Intent(this,ChargeActivity::class.java).putExtra("vin",car.getString("vin")))}
         entry("胎压位置","拖动四轮标签对齐车图",R.drawable.ic_car) {overlay=showSheet("胎压位置") {body,_->body.addView(StudioCarView(this,provider,car.getString("vin"),snapshot,true),LinearLayout.LayoutParams(-1,ui.dp(330)));ui.label(body,"拖动标签后自动保存；仅影响本机显示位置。",12f,ui.secondary)}}
         entry("车辆图片","默认山海 T2 车图 · 可自定义车辆图片",R.drawable.ic_car) {openVehicleImage()}
@@ -2014,7 +2014,7 @@ class MainActivity: Activity() {
             ui.label(body,"应用",12f,ui.secondary,true);ui.space(body,8)
             val tools=ui.panel(0,ui.card,18)
             val installed=packageManager.getPackageInfo(packageName,0)
-            tools.addView(ui.listRow("蓝牙数字钥匙","BLE 解锁/上锁 · 走近自动解锁/远离上锁 · 可选云控兜底",R.drawable.ic_lock) {dialog?.dismiss();startActivity(Intent(this,KeyActivity::class.java).putExtra("vin",selected?.optString("vin").orEmpty()))});ui.line(tools,52)
+            tools.addView(ui.listRow("蓝牙数字钥匙","BLE 解锁/上锁 · 走近自动解锁/远离上锁 · 官方云端兜底",R.drawable.ic_lock) {dialog?.dismiss();startActivity(Intent(this,KeyActivity::class.java).putExtra("vin",selected?.optString("vin").orEmpty()))});ui.line(tools,52)
             tools.addView(ui.listRow("充电停充","按目标 SOC（70/80/90/100 或自定义）经官方云端下发慢充时间窗",R.drawable.ic_power) {dialog?.dismiss();startActivity(Intent(this,ChargeActivity::class.java).putExtra("vin",selected?.optString("vin").orEmpty()))});ui.line(tools,52)
             tools.addView(ui.listRow("主题与显示","主题色、胎压单位与首页显示",R.drawable.ic_info) {dialog?.dismiss();startActivity(Intent(this,ThemeSettingsActivity::class.java))});ui.line(tools,52)
             tools.addView(ui.listRow("版本与更新","当前 v${installed.versionName} · 检查更新、查看本次更新内容",R.drawable.ic_download) {dialog?.dismiss();openUpdates()});ui.line(tools,52)

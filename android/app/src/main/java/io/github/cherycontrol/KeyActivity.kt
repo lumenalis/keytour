@@ -30,7 +30,7 @@ import java.util.UUID
 
 /**
  * 「蓝牙数字钥匙」页：BLE 连接/认证会话、RSSI 分档与 PEPS 位置包状态、手动解锁/上锁、
- * 可选云控兜底、走近自动解锁/远离自动上锁、后台常驻服务、实时协议日志、
+ * 官方云端控车兜底（无需自建后端）、走近自动解锁/远离自动上锁、后台常驻服务、实时协议日志、
  * 本机钥匙材料导入与高级设置（所有信息均由用户自行填写/导入，不内置任何账号或车辆数据）。
  */
 class KeyActivity : Activity() {
@@ -139,7 +139,7 @@ class KeyActivity : Activity() {
         top.addView(ui.iconButton(R.drawable.ic_settings, "钥匙与服务器设置") { openSettings() })
         content.addView(top)
         ui.space(content, 6)
-        ui.label(content, "BLE 解锁/上锁 · PEPS 位置包 · 无感解锁上锁 · 可选云控兜底", 12f, ui.secondary)
+        ui.label(content, "BLE 解锁/上锁 · PEPS 位置包 · 无感解锁上锁 · 官方云端兜底", 12f, ui.secondary)
         ui.space(content, 14)
 
         // 状态
@@ -194,7 +194,6 @@ class KeyActivity : Activity() {
         ui.weighted(row1, btnConnect)
         ui.gap(row1, 10)
         btnService = ui.action("后台常驻") {
-            if (!KeyManager.config().let { it.serverUrl.isNotEmpty() }) { /* 仍可启动 */ }
             if (KeyManager.serviceRunning) {
                 JetourKeyService.stop(this); toast("已停止后台常驻")
             } else {
@@ -235,20 +234,20 @@ class KeyActivity : Activity() {
         content.addView(row2)
         ui.space(content, 10)
 
-        // 云控兜底
+        // 官方云端兜底（使用当前登录的本人账号，无需自建服务器）
         val row3 = ui.row()
-        ui.weighted(row3, ui.action("云控解锁") {
-            KeyManager.cloudAction("unlock", "解锁") { ok, msg -> toast(if (ok) "云控解锁成功" else "云控解锁：$msg") }
+        ui.weighted(row3, ui.action("云端解锁") {
+            KeyManager.cloudAction("unlock", "解锁") { ok, msg -> toast(if (ok) "云端解锁成功" else "云端解锁：$msg") }
         })
         ui.gap(row3, 10)
-        ui.weighted(row3, ui.action("云控上锁") {
-            KeyManager.cloudAction("lock", "上锁") { ok, msg -> toast(if (ok) "云控上锁成功" else "云控上锁：$msg") }
+        ui.weighted(row3, ui.action("云端上锁") {
+            KeyManager.cloudAction("lock", "上锁") { ok, msg -> toast(if (ok) "云端上锁成功" else "云端上锁：$msg") }
         })
         ui.gap(row3, 10)
-        ui.weighted(row3, ui.action("云控状态") { queryCloudState() })
+        ui.weighted(row3, ui.action("云端车况") { queryCloudState() })
         content.addView(row3)
         ui.space(content, 6)
-        tvCloud = ui.text("云控：—", 12f, ui.secondary)
+        tvCloud = ui.text("官方车况：—", 12f, ui.secondary)
         content.addView(tvCloud)
         ui.space(content, 16)
 
@@ -279,7 +278,7 @@ class KeyActivity : Activity() {
             if (v) KeyManager.config().autoEnabled = true
         }
         ui.line(auto, 16)
-        switchRow("远离自动上锁", "RSSI 均值 ≤ ${cfg.farRssi}；蓝牙先断开则 10s 后云控上锁", cfg.autoLock) { v ->
+        switchRow("远离自动上锁", "RSSI 均值 ≤ ${cfg.farRssi}；蓝牙断开 10s 后仍连不上则由官方云端补上锁", cfg.autoLock) { v ->
             KeyManager.config().autoLock = v
             if (v) KeyManager.config().autoEnabled = true
         }
@@ -349,8 +348,8 @@ class KeyActivity : Activity() {
         tvRssi.text = "RSSI 末值 ${if (KeyManager.rssi == 0) "—" else KeyManager.rssi.toString()} dBm · 20 点截尾均值 ${if (KeyManager.avg == 0.0) "—" else "%.1f".format(KeyManager.avg)} dBm"
         tvPeps.text = "PEPS 分区：${KeyManager.zoneName(KeyManager.zone)} · 已发 O 位置包 ${KeyManager.pepsSent} 次 · " +
                 if (KeyManager.driveMode) "驾驶窗口：固定报启动区" else "按 RSSI 分档"
-        tvMaterial.text = "钥匙材料：${KeyManager.materialInfo()} · 服务端 ${KeyManager.config().serverUrl.ifEmpty { "未配置" }}"
-        tvCommand.text = "最近命令：${KeyManager.lastCommand.ifEmpty { "—" }}" + if (KeyManager.cloudBusy) " · ☁ 云控请求中…" else ""
+        tvMaterial.text = "钥匙材料：${KeyManager.materialInfo()}"
+        tvCommand.text = "最近命令：${KeyManager.lastCommand.ifEmpty { "—" }}" + if (KeyManager.cloudBusy) " · ☁ 云端请求中…" else ""
         btnConnect.text = if (st in setOf("IDLE", "DISCONNECTED", "ERROR", "NO_MATERIAL")) "连接车辆" else "断开连接"
         btnService.text = if (KeyManager.serviceRunning) "停止常驻" else "后台常驻"
         val logs = KeyManager.logs()
@@ -362,12 +361,12 @@ class KeyActivity : Activity() {
     }
 
     private fun queryCloudState() {
-        tvCloud.text = "云控：查询中…"
-        KeyManager.cloudCall("车况查询", { it.status() }) { ok, r ->
+        tvCloud.text = "官方车况：查询中…"
+        KeyManager.cloudState { ok, r ->
             tvCloud.text = if (ok) {
-                val d = r.optJSONObject("data") ?: JSONObject()
-                "云控：SOC ${d.optString("soc", "—")}% · ${d.optString("charging_text", "—")} · ${d.optString("lock_text", "—")} · 续航 ${d.optString("ev_range_km", "—")} km"
-            } else "云控：查询失败（${r.optString("error").ifEmpty { r.optString("reason", "未知错误") }}）"
+                val lock = when (r.optString("doorLock")) {"0" -> "已锁车"; "1" -> "已解锁"; else -> "车锁未知"}
+                "官方车况：SOC ${VehiclePresentation.battery(r)}% · ${VehiclePresentation.chargeStatus(r)} · $lock · 纯电续航 ${VehiclePresentation.pureElectricRange(r)} km"
+            } else "官方车况：查询失败（${r.optString("error").ifEmpty { "未知错误" }}）"
         }
     }
 
@@ -435,9 +434,7 @@ class KeyActivity : Activity() {
         layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = ui.dp(10) }
     }
 
-    private fun applyFields(cfg: io.github.cherycontrol.jetourble.BleConfig, url: EditText, token: EditText, vin: EditText, name: EditText, mac: EditText, near: EditText, far: EditText, cool: EditText, evKm: EditText) {
-        cfg.serverUrl = url.text.toString()
-        cfg.token = token.text.toString()
+    private fun applyFields(cfg: io.github.cherycontrol.jetourble.BleConfig, vin: EditText, name: EditText, mac: EditText, near: EditText, far: EditText, cool: EditText, evKm: EditText) {
         cfg.vin = vin.text.toString()
         cfg.bleName = name.text.toString()
         cfg.bleMac = mac.text.toString()
@@ -566,7 +563,7 @@ class KeyActivity : Activity() {
             ui.space(body, 8)
             body.addView(listBox)
             ui.space(body, 8)
-            ui.label(body, "扫描不到或名称不确定时：先在官方 App 的蓝牙钥匙页面确认车机蓝牙名称，再到「设置 → 车机蓝牙名/MAC」手动填写；也可以在设置里用 JSON 导入或自建后端。", 12f, ui.secondary)
+            ui.label(body, "扫描不到或名称不确定时：先在官方 App 的蓝牙钥匙页面确认车机蓝牙名称，再到「设置 → 车机蓝牙名/MAC」手动填写；也可以在设置里用 JSON 导入。", 12f, ui.secondary)
         }
     }
 
@@ -611,15 +608,7 @@ class KeyActivity : Activity() {
         val cfg = KeyManager.config()
         val evKmValue = getSharedPreferences("preferences", MODE_PRIVATE).getInt("ev_full_km", 206)
         ui.sheet(this, "钥匙与高级设置") { body, dialog ->
-            ui.label(body, "可选：自建云控后端地址（仅当你自建了兼容后端时填写，如 http://你的后端地址:8899；留空则只使用蓝牙钥匙）", 12f, ui.secondary)
-            ui.space(body, 6)
-            val fUrl = field("服务地址（可选）", cfg.serverUrl)
-            body.addView(fUrl)
-            ui.label(body, "API 令牌（自建后端的 api_token，可留空）", 12f, ui.secondary)
-            ui.space(body, 6)
-            val fToken = field("token（可选）", cfg.token)
-            body.addView(fToken)
-            ui.label(body, "本车 VIN（用于从自建后端取材料；进入本页时会自动填入当前选中车辆）", 12f, ui.secondary)
+            ui.label(body, "本车 VIN（用于蓝牙钥匙云端领取与官方车况查询；进入本页时会自动填入当前选中车辆）", 12f, ui.secondary)
             ui.space(body, 6)
             val fVin = field("17 位 VIN", cfg.vin)
             body.addView(fVin)
@@ -652,40 +641,34 @@ class KeyActivity : Activity() {
             ui.label(body, "当前钥匙材料：${KeyManager.materialInfo()}", 12f, ui.secondary)
             ui.space(body, 10)
             body.addView(ui.action("一键从云端领取本车钥匙（推荐）", primary = true) {
-                applyFields(cfg, fUrl, fToken, fVin, fName, fMac, fNear, fFar, fCool, fEv)
+                applyFields(cfg, fVin, fName, fMac, fNear, fFar, fCool, fEv)
                 dialog.dismiss()
                 confirmCloudPull()
             })
             ui.space(body, 8)
             body.addView(ui.action("扫描车机蓝牙并自动填入名称/MAC") {
-                applyFields(cfg, fUrl, fToken, fVin, fName, fMac, fNear, fFar, fCool, fEv)
+                applyFields(cfg, fVin, fName, fMac, fNear, fFar, fCool, fEv)
                 dialog.dismiss()
                 scanCarBleDialog()
             })
             ui.space(body, 8)
             body.addView(ui.action("保存设置") {
-                applyFields(cfg, fUrl, fToken, fVin, fName, fMac, fNear, fFar, fCool, fEv)
+                applyFields(cfg, fVin, fName, fMac, fNear, fFar, fCool, fEv)
                 dialog.dismiss()
                 refresh()
                 toast("设置已保存")
             })
             ui.space(body, 8)
             body.addView(ui.action("导入本车钥匙材料（JSON）") {
-                applyFields(cfg, fUrl, fToken, fVin, fName, fMac, fNear, fFar, fCool, fEv)
+                applyFields(cfg, fVin, fName, fMac, fNear, fFar, fCool, fEv)
                 dialog.dismiss()
                 importMaterialDialog()
-            })
-            ui.space(body, 8)
-            body.addView(ui.action("保存并从自建后端获取材料（/vk，可选）") {
-                applyFields(cfg, fUrl, fToken, fVin, fName, fMac, fNear, fFar, fCool, fEv)
-                dialog.dismiss()
-                KeyManager.fetchMaterial { ok, msg -> toast(if (ok) "钥匙材料已获取并保存" else "获取失败：$msg") }
             })
             ui.space(body, 8)
             body.addView(ui.action("清除本机钥匙材料") {
                 android.app.AlertDialog.Builder(this)
                     .setTitle("清除本机钥匙材料？")
-                    .setMessage("清除后蓝牙钥匙需要重新导入材料或从自建后端获取。")
+                    .setMessage("清除后需在蓝牙钥匙页用「一键领取本车钥匙」重新领取，或手动导入材料 JSON。")
                     .setNegativeButton("取消", null)
                     .setPositiveButton("清除") { _, _ ->
                         KeyManager.disconnect(); KeyManager.clearMaterial()
@@ -693,7 +676,7 @@ class KeyActivity : Activity() {
                     }.show()
             })
             ui.space(body, 10)
-            ui.label(body, "说明：解锁/上锁优先走 BLE（认证 → 会话 → 加密指令并等回执，无回执换下一组参数重试，最多 3 次）；配置了自建后端时，BLE 不可用或失败会自动改用后端兜底。钥匙材料、账号会话、车控密码与日志均只保存在本机；本应用不内置任何账号、令牌、VIN、蓝牙材料或后端地址。", 12f, ui.secondary)
+            ui.label(body, "说明：解锁/上锁优先走 BLE（认证 → 会话 → 加密指令并等回执，无回执换下一组参数重试，最多 3 次）；BLE 未就绪/失败，或蓝牙断开后长时间未连上（已开启「远离自动上锁」），会自动改用当前登录账号的官方云端补解锁/补上锁，无需任何自建服务器。钥匙材料、账号会话、车控密码与日志均只保存在本机；本应用不内置任何账号、令牌、VIN 或蓝牙材料。", 12f, ui.secondary)
             ui.space(body, 6)
             ui.label(body, "非官方开源项目，与汽车厂商无关；仅限用于你本人账号下的本人车辆，风险自担。", 12f, ui.secondary)
         }

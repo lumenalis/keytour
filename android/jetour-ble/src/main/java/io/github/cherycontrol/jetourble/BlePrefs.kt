@@ -110,17 +110,9 @@ class SecurePrefs(context: Context) {
     }
 }
 
-/** 非敏感配置：服务端地址/令牌、无感阈值、开关。 */
+/** 非敏感配置：VIN、车机蓝牙名/MAC、无感阈值、开关。 */
 class BleConfig(context: Context) {
     private val p = context.applicationContext.getSharedPreferences("jetour_ble_cfg", Context.MODE_PRIVATE)
-
-    var serverUrl: String
-        get() = p.getString("serverUrl", "") ?: ""
-        set(v) { p.edit().putString("serverUrl", v.trim().trimEnd('/')).apply() }
-
-    var token: String
-        get() = p.getString("token", "") ?: ""
-        set(v) { p.edit().putString("token", v.trim()).apply() }
 
     var vin: String
         get() = p.getString("vin", "") ?: ""

@@ -92,9 +92,8 @@ class JetourVehicleService(private val context:Context):VehicleGateway {
     catch(e:JetourNTSPException) {clear();throw e}
  }
  private fun codeKey(vin:String)="jetour.controlCode."+Hashing.sha256Hex((accountTag()+"|"+vin).toByteArray())
- fun setControlCode(vin:String,code:String?):Boolean {check(vehicles().any {it.optString("vin")==vin});require(code==null || Regex("[0-9]{6}").matches(code));store.write(codeKey(vin),code);DiagnosticLog.current?.record("jetour.control_code.saved",JSONObject().put("configured",code!=null).put("length",code?.length ?: 0));return if(code!=null) pushControlCode(code) else false}
- /** 把同一六位车控密码同步给可选的 jetour-car 自建后端（仅用于解锁/上锁云控兜底；充电停充已直接走官方云端）；只发服务端、不写日志、不回显。 */
- private fun pushControlCode(code:String):Boolean=try {io.github.cherycontrol.jetourble.KeyManager.init(context);val cfg=io.github.cherycontrol.jetourble.KeyManager.config();if(cfg.serverUrl.isBlank()) false else {val r=io.github.cherycontrol.jetourble.CloudClient(cfg.serverUrl,cfg.token).setPcode(code);val ok=r.optBoolean("ok",false)&&r.optInt("httpCode",200) in 200..299;DiagnosticLog.current?.record("jetour.control_code.synced",JSONObject().put("ok",ok));ok}} catch(e:Throwable){DiagnosticLog.current?.record("jetour.control_code.synced",JSONObject().put("ok",false));false}
+ /** 保存本车六位控车密码（仅本机按账号+VIN 加密保存，随官方云端车控请求发送；不再同步任何自建后端）。返回 true 表示已保存。 */
+ fun setControlCode(vin:String,code:String?):Boolean {check(vehicles().any {it.optString("vin")==vin});require(code==null || Regex("[0-9]{6}").matches(code));store.write(codeKey(vin),code);DiagnosticLog.current?.record("jetour.control_code.saved",JSONObject().put("configured",code!=null).put("length",code?.length ?: 0));return code!=null}
  override fun receipt(wait:Boolean):CommandResult {
   val t=pending ?: error("没有待确认指令");check(t.seq.isNotBlank()) {"未取得回执编号，请核实车况，禁止重发"}
   val started=System.nanoTime()/1_000_000

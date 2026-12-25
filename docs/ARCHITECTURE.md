@@ -30,7 +30,7 @@
 | 模块 | 职责 | 关键文件 |
 |---|---|---|
 | `android/app` | 界面与业务编排；不直接实现蓝牙协议 | `MainActivity.kt`、`KeyActivity.kt`、`VehicleGateway.kt`、`VehiclePresentation.kt`、`WidgetEngine.kt`、`VehicleMapActivity.kt` |
-| `android/jetour-ble` | 蓝牙钥匙完整链路：配置/材料存储、协议、GATT、无感、低功耗、前台服务 | `KeyManager.kt`、`JetourBleClient.kt`、`VckProto.kt`、`AutoGate.kt`、`PowerPolicy.kt`、`BlePrefs.kt`、`JetourKeyService.kt`、`CloudClient.kt` |
+| `android/jetour-ble` | 蓝牙钥匙完整链路：配置/材料存储、协议、GATT、无感、低功耗、前台服务 | `KeyManager.kt`、`JetourBleClient.kt`、`VckProto.kt`、`AutoGate.kt`、`CloudLockFallback.kt`、`PowerPolicy.kt`、`BlePrefs.kt`、`JetourKeyService.kt`、`OfficialCloud.kt` |
 | `sdk/chery-vehicle-sdk` | 账号登录、车辆列表、车况、云端车控与回执 | 上游 MIT 项目的 SDK 模块 |
 
 ---
@@ -46,17 +46,17 @@
 
 ### 2.2 蓝牙数字钥匙（本地 BLE + 可选的云端领钥匙）
 
-1. 使用者在数字钥匙页点「① 一键领取本车钥匙」：`JetourSTSPClient.pullOfflineVk(vin)` 用本人登录会话、按与其他云端请求相同的签名信封请求官方 `/app-btkey/v1/kdc/getPullOfflineVk`（先校验 VIN 属于当前账号），返回 `sk / vck / eDF / vckinfo / key_id`；`KeyMaterialImport` 在本地派生 `vckKey / df / eDF / vckinfo`，再由 `SecurePrefs` 以 Android Keystore AES-256-GCM 加密存入 `jetour_ble_secure`。日志与界面均不回显密钥。也支持手动导入 JSON（已派生 / 离线原始字段 / 云端响应原样）或从使用者自建后端 `/vk` 获取。
+1. 使用者在数字钥匙页点「① 一键领取本车钥匙」：`JetourSTSPClient.pullOfflineVk(vin)` 用本人登录会话、按与其他云端请求相同的签名信封请求官方 `/app-btkey/v1/kdc/getPullOfflineVk`（先校验 VIN 属于当前账号），返回 `sk / vck / eDF / vckinfo / key_id`；`KeyMaterialImport` 在本地派生 `vckKey / df / eDF / vckinfo`，再由 `SecurePrefs` 以 Android Keystore AES-256-GCM 加密存入 `jetour_ble_secure`。日志与界面均不回显密钥。也支持手动导入 JSON（已派生 / 离线原始字段 / 云端响应原样）。
 2. 使用者点「② 扫描车机蓝牙」：`BleDiscovery` 扫描附近有名称的 BLE 广播约 8 秒，按「广播本车数字钥匙服务 UUID → RSSI 强弱」排序供选择；点选后把蓝牙名/MAC 写入 `jetour_ble_cfg`。扫描不连接设备、不读写数据。
 3. `KeyManager` 启动后由 `JetourBleClient` 按配置的蓝牙名/MAC 扫描车机广播，连接 GATT 并完成协议握手。
 4. 握手成功进入 `READY`，按官方 PEPS 节奏发位置包并采样 RSSI，驱动无感解锁/上锁。
-5. 手动解锁/上锁优先走 BLE；仅当使用者在设置中填写了自建后端地址时，才在 BLE 不可用/失败时回退到自建后端。
+5. 手动解锁/上锁优先走 BLE；BLE 未就绪/失败时回退到**官方云端**（`OfficialCloud` 扩展点，由 `KeyTourApp` 注册，经 `VehicleProviders.service().submit(Action.UNLOCK/LOCK) + receipt(true)` 下发并等回执，复用登录会话、车型代码与六位控车密码），无需任何自建服务器。
 
-### 2.3 可选的自建云控后端
+### 2.3 官方云端兜底（不依赖自建后端）
 
-- 留空服务地址 = 纯蓝牙模式，应用不会向任何第三方服务器发送请求。
-- 填写后仅用于：BLE 未就绪/失败时的解锁/上锁兜底、`/vk` 获取材料（作为云端领取失败时的备选）。**充电停充不再使用自建后端**（见 2.4）。
-- 后端协议与部署方式不在本仓库范围内，使用者需自行负责其安全性与合法性。
+- 0.6.15 起移除自建 `jetour-car` 后端依赖：不再有「服务地址 / API 令牌」配置，也不再向任何自建后端请求 `/vk`、`/u`、`/l`、`/pcode`；`usesCleartextTraffic` 已移除。
+- BLE 未就绪或失败、页面「云端解锁 / 云端上锁」、蓝牙断开后补上锁，统一走 `OfficialCloud.handler` → 官方 SDK STSP 云端控车并等待最终回执（与首页云控同一套登录会话与六位控车密码）。
+- 「云端车况」同样直接读取官方 `state(vin)` 快照。
 
 ### 2.4 充电停充（官方云端直下慢充时间窗）
 
@@ -123,7 +123,7 @@ RSSI 采样：连接就绪后每 100ms 读一次 RSSI，维护 20 点窗口取**
 - 均值 ≤ `farRssi`（默认 **-84 dBm**）连续 **2** 次且当前为解锁态 → 触发自动上锁；
 - 两次自动动作之间有冷却时间 `autoCooldownSec`（默认 10 秒），防止抖动反复触发；
 - 自动解锁失败会复位走近状态，等待重试；自动上锁失败保持解锁状态并稍后重试；
-- 蓝牙意外断开且此前为「解锁态」时，若配置了自建后端，10 秒后尝试云控兜底上锁（仅在使用者开启「远离自动上锁」时）。
+- 蓝牙意外断开时若处于「解锁 / 待补锁」态且开启了「远离自动上锁」（`CloudLockFallback.armedOnLinkLost`）：先等 10 秒；期间重连成功（`READY`）则交给正常无感逻辑；仍未连上（连接/发现/握手进行中最多再观察 2 次、每次 5 秒）则由官方云端补上锁，失败 20 秒后再试 1 次。判定以断开瞬间状态为准，不受重连 `launch()` 复位 `autoLockState` 影响。
 
 阈值、冷却、开关均可在数字钥匙页「钥匙与高级设置」中按实车调整。
 
@@ -227,4 +227,4 @@ RSSI 采样：连接就绪后每 100ms 读一次 RSSI，维护 20 点窗口取**
 
 - 蓝牙读写全部在 `jetour-ble-worker` 单线程串行执行；PEPS/RSSI 在 `jetour-ble-tick` 定时线程；UI 通过 `Handler(Looper.getMainLooper())` 回调。
 - 协议密钥仅在内存中参与运算；日志只记录状态与 RSSI 等诊断信息。
-- 所有对外请求（厂商云端、自建后端）均为 HTTPS；`usesCleartextTraffic` 仅为了让使用者填写自建内网 HTTP 后端时可用，未填写时不会产生任何外发请求。
+- 所有对外请求仅发往官方捷途云端，均为 HTTPS；应用不再包含自建后端配置，也不允许明文流量（`usesCleartextTraffic` 已移除）。

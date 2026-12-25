@@ -47,6 +47,8 @@ object KeyManager {
     private var secure: SecurePrefs? = null
     private val main = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "jetour-key-io").apply { isDaemon = true } }
+    /** 官方云端请求单独串行执行，避免等待回执时阻塞日志落盘等 io 任务。 */
+    private val cloudIo = Executors.newSingleThreadExecutor { r -> Thread(r, "jetour-key-cloud").apply { isDaemon = true } }
     private var client: JetourBleClient? = null
     @Volatile private var keepAlive = false
     private var reconnectAttempts = 0
@@ -55,6 +57,8 @@ object KeyManager {
     private var farSince = 0L                        // 已锁车 + RSSI 持续远距的起始时间
     @Volatile private var linkGen = 0
     private var lastAutoAt = 0L
+    /** 蓝牙断开补上锁的会话令牌：重新连接/断开/再次断开都会作废先前的定时检查。 */
+    private var linkLostLockToken = 0
     // 0x0e 自动重拉离线钥匙（限频见 KeyRefreshPolicy）
     private val refreshLock = Any()
     @Volatile private var refreshInFlight = false
@@ -179,31 +183,6 @@ object KeyManager {
 
     private fun onMain(block: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) block() else main.post(block)
-    }
-
-    // ======================= 钥匙材料（服务端 /vk） =======================
-
-    fun fetchMaterial(cb: ((Boolean, String) -> Unit)? = null) {
-        init(app ?: return)
-        val c = cfg!!
-        val srv = c.serverUrl
-        if (srv.isEmpty()) {
-            addLog("⚠ 请先在「设置」里填写服务端地址"); notifyObservers(); cb?.invoke(false, "未配置服务端地址"); return
-        }
-        addLog("☁ 获取钥匙材料：$srv/vk")
-        io.execute {
-            val r = CloudClient(srv, c.token).fetchMaterial(c.vin)
-            val ok = r.optBoolean("ok", false)
-            if (ok && r.optString("vckKey").length == 64 && r.optString("eDF").length == 64) {
-                secure!!.saveMaterial(r)
-                addLog("✅ 钥匙材料已保存（keyId=${r.optString("keyId")}，加密存本机）")
-                main.post { notifyObservers(); cb?.invoke(true, "已获取") }
-            } else {
-                val msg = r.optString("error").ifEmpty { r.optString("message").ifEmpty { "获取失败" } }
-                addLog("✗ 钥匙材料获取失败：$msg")
-                main.post { notifyObservers(); cb?.invoke(false, msg) }
-            }
-        }
     }
 
     // ======================= 0x0e 自动重拉离线钥匙 =======================
@@ -335,7 +314,7 @@ object KeyManager {
         init(app ?: return)
         val ex = secure!!.material()
         if (ex == null) {
-            state = "NO_MATERIAL"; detail = "缺少钥匙材料"; addLog("⚠ 缺少钥匙材料：请先在设置里导入本车钥匙材料或配置自建后端"); notifyObservers(); return
+            state = "NO_MATERIAL"; detail = "缺少钥匙材料"; addLog("⚠ 缺少钥匙材料：请先在蓝牙钥匙页点「一键领取本车钥匙」或导入本车材料"); notifyObservers(); return
         }
         if (scanPrefix(ex).isEmpty() && scanMac(ex).isEmpty()) {
             state = "NO_MATERIAL"; detail = "缺少车机蓝牙名或 MAC"
@@ -343,6 +322,7 @@ object KeyManager {
             notifyObservers(); return
         }
         keepAlive = true
+        linkLostLockToken++
         reconnectAttempts = 0
         reconnectPending.set(false)
         preferLowPower = false
@@ -419,6 +399,7 @@ object KeyManager {
 
     fun disconnect() {
         keepAlive = false
+        linkLostLockToken++
         reconnectPending.set(false)
         preferLowPower = false
         farSince = 0L
@@ -458,8 +439,8 @@ object KeyManager {
         }
         val cl = client
         if (cl == null || state != "READY") {
-            addLog("$name：BLE 未就绪（$state）→ 云控兜底")
-            cloudAction(kind, name) { ok, msg -> done(ok, "云控 $msg") }
+            addLog("$name：BLE 未就绪（$state）→ 官方云端兜底")
+            cloudAction(kind, name) { ok, msg -> done(ok, if (ok) "云端 $msg" else "云端失败：$msg") }
             return
         }
         cl.command(name, cmd1, cmd2, receiptCmd) { ok, msg ->
@@ -468,9 +449,9 @@ object KeyManager {
                 done(true, msg)
             } else {
                 addLog("⚠ BLE ${name}失败：$msg")
-                if (cfg?.serverUrl?.isNotEmpty() == true) {
-                    addLog("$name：BLE 失败 → 云控兜底")
-                    cloudAction(kind, name) { cok, cmsg -> done(cok, if (cok) "云控 $cmsg" else "BLE $msg；云控 $cmsg") }
+                if (OfficialCloud.handler != null) {
+                    addLog("$name：BLE 失败 → 官方云端兜底")
+                    cloudAction(kind, name) { cok, cmsg -> done(cok, if (cok) "云端 $cmsg" else "BLE $msg；云端 $cmsg") }
                 } else {
                     done(false, msg)
                 }
@@ -478,47 +459,63 @@ object KeyManager {
         }
     }
 
-    // ======================= 云控兜底 =======================
+    // ======================= 官方云端控车（兜底/手动） =======================
 
+    /**
+     * 经官方云端下发解锁/上锁（使用当前登录的本人捷途账号，无需自建后端）。
+     * 供 BLE 未就绪/失败兜底、蓝牙断开补上锁与页面「云端解锁/云端上锁」共用。
+     */
     fun cloudAction(kind: String, name: String, done: (Boolean, String) -> Unit) {
-        val c = cfg ?: return
-        val srv = c.serverUrl
-        if (srv.isEmpty()) { addLog("云控不可用：未配置服务端地址"); done(false, "未配置服务端地址"); return }
+        val handler = OfficialCloud.handler
+        if (handler == null) { addLog("云控不可用：请先登录官方捷途账号"); done(false, "请先登录官方捷途账号"); return }
+        val vin = currentVin()
+        if (vin.length != 17) { addLog("云控不可用：未获取到本车 VIN（请先登录账号并选中本车）"); done(false, "未获取到本车 VIN"); return }
         if (cloudBusy) { addLog("云控已有请求进行中"); done(false, "云控忙"); return }
         cloudBusy = true
-        addLog("☁ 云控$name → $srv/${if (kind == "unlock") "u" else "l"}")
+        addLog("☁ 官方云端$name（VIN…${vin.takeLast(6)}）…")
         notifyObservers()
-        io.execute {
-            val r = CloudClient(srv, c.token).let { if (kind == "unlock") it.unlock() else it.lock() }
-            val ok = CloudClient.receiptOk(r)
-            val text = CloudClient.describe(r)
+        cloudIo.execute {
+            val r = try {
+                handler.control(vin, kind)
+            } catch (e: Throwable) {
+                OfficialCloud.Result(false, e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName)
+            }
             cloudBusy = false
-            addLog("☁ 云控$name：${if (ok) "成功" else "未确认"}（$text）")
+            val detail = r.message.ifBlank { "—" }
+            addLog("☁ 官方云端$name：${if (r.ok) "成功" else "未成功"}（$detail）")
             main.post {
-                if (ok) {
+                if (r.ok) {
                     updateAuto(if (kind == "unlock") AutoRecovery.onUnlockOk(autoState) else AutoRecovery.onLockOk())
-                    applyDriveMode(kind == "unlock", "云控${name} 成功")
+                    applyDriveMode(kind == "unlock", "云端${name}成功")
                 }
-                lastCommand = "云控$name：${if (ok) "成功" else "失败"}（$text）"
+                lastCommand = "云端$name：${if (r.ok) "成功" else "失败"}（$detail）"
                 notifyObservers()
-                done(ok, text)
+                done(r.ok, detail)
             }
         }
     }
 
-    fun cloudCall(label: String, call: (CloudClient) -> JSONObject, done: (Boolean, JSONObject) -> Unit) {
-        val c = cfg ?: return
-        val srv = c.serverUrl
-        if (srv.isEmpty()) { done(false, JSONObject().put("error", "未配置服务端地址")); return }
+    /** 查询官方云端车况（用于蓝牙页「云端车况」）。 */
+    fun cloudState(done: (Boolean, JSONObject) -> Unit) {
+        val handler = OfficialCloud.handler
+        if (handler == null) { done(false, JSONObject().put("error", "请先登录官方捷途账号")); return }
+        val vin = currentVin()
+        if (vin.length != 17) { done(false, JSONObject().put("error", "未获取到本车 VIN")); return }
         if (cloudBusy) { done(false, JSONObject().put("error", "云控忙")); return }
         cloudBusy = true
         notifyObservers()
-        io.execute {
-            val r = call(CloudClient(srv, c.token))
+        cloudIo.execute {
+            var state: JSONObject? = null
+            var error: String? = null
+            try { state = handler.state(vin) } catch (e: Throwable) {
+                error = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+            }
             cloudBusy = false
-            val ok = r.optBoolean("ok", false)
-            addLog("☁ $label：${if (ok) "成功" else "失败"}（" + CloudClient.describe(r) + "）")
-            main.post { notifyObservers(); done(ok, r) }
+            if (error != null) addLog("☁ 官方车况查询失败：$error") else addLog("☁ 官方车况查询成功")
+            main.post {
+                notifyObservers()
+                if (error != null) done(false, JSONObject().put("error", error)) else done(true, state ?: JSONObject())
+            }
         }
     }
 
@@ -552,17 +549,39 @@ object KeyManager {
         }, delay)
     }
 
-    /** 蓝牙断开时的自动上锁兜底：此前由无感解锁 → 尝试云控上锁。 */
+    /**
+     * 蓝牙断开时的自动上锁兜底：断开瞬间若车辆处于解锁（或待补锁）状态且用户开启了「远离自动上锁」，
+     * 先等 [CloudLockFallback.GRACE_MS]：期间重新连上（READY）则交给正常无感逻辑；仍未连上则用官方云端补上锁。
+     * 注意：不能用 autoLockState 判断到点状态——重连的 launch() 会把它复位成 unknown，导致补锁被跳过。
+     */
     private fun onLinkLost() {
         val c = cfg ?: return
-        if (!c.autoEnabled || !c.autoLock) return
-        if (autoLockState != "unlocked") return
+        if (!CloudLockFallback.armedOnLinkLost(autoState, c.autoEnabled, c.autoLock, keepAlive)) return
+        val token = ++linkLostLockToken
+        addLog("自动：蓝牙断开时车辆处于解锁状态 → ${CloudLockFallback.GRACE_MS / 1000} 秒后若仍未连上，由官方云端补上锁")
+        scheduleCloudLock(token, CloudLockFallback.GRACE_MS, 0, 0)
+    }
+
+    private fun scheduleCloudLock(token: Int, delayMs: Long, probes: Int, attempts: Int) {
         main.postDelayed({
-            if (autoLockState == "unlocked" && state != "READY" && !busy) {
-                addLog("自动：蓝牙已断开且此前为解锁状态 → 云控兜底上锁")
-                cloudAction("lock", "上锁") { ok, _ -> if (ok) { updateAuto(AutoRecovery.onLockOk()); notifyObservers() } }
+            if (token != linkLostLockToken || !keepAlive) return@postDelayed
+            if (!CloudLockFallback.stillNeeded(state, autoLockState)) return@postDelayed
+            if (CloudLockFallback.shouldWait(state, probes)) {
+                scheduleCloudLock(token, CloudLockFallback.PROBE_DELAY_MS, probes + 1, attempts)
+                return@postDelayed
             }
-        }, 10000)
+            addLog("自动：蓝牙断开后仍未连上 → 官方云端补上锁")
+            cloudAction("lock", "补上锁") { ok, msg ->
+                if (ok) {
+                    addLog("✅ 自动：蓝牙断开后已由官方云端补上锁")
+                } else if (attempts + 1 < CloudLockFallback.MAX_ATTEMPTS) {
+                    addLog("⚠ 自动：蓝牙断开补上锁未成功（$msg）→ ${CloudLockFallback.RETRY_MS / 1000} 秒后再试一次")
+                    if (token == linkLostLockToken) scheduleCloudLock(token, CloudLockFallback.RETRY_MS, 0, attempts + 1)
+                } else {
+                    addLog("✗ 自动：蓝牙断开补上锁仍失败（$msg）；请尽快手动确认车辆已上锁")
+                }
+            }
+        }, delayMs)
     }
 
     // ======================= 无感（走近解锁 / 远离上锁） =======================

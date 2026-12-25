@@ -1,11 +1,14 @@
 package io.github.cherycontrol
 
 import android.app.Application
+import io.github.cherycontrol.jetourble.OfficialCloud
 import io.github.cherycontrol.jetourble.OfflineKeyRefresh
 import io.github.cherycontrol.jetourble.SecurePrefs
+import org.json.JSONObject
 
 /**
- * 应用入口：只做与账号无关的本地默认值初始化，并注册 0x0e 自动重拉离线钥匙的扩展点。
+ * 应用入口：只做与账号无关的本地默认值初始化，并注册两个扩展点：
+ * ① 官方云端控车（蓝牙兜底 / 蓝牙断开补上锁 / 页面云端按钮）；② 0x0e 自动重拉离线钥匙。
  * 纯电续航折算基准（ev_full_km）因车型/电池版本而异，默认 206 km，用户可在「蓝牙数字钥匙 → 设置」中修改。
  */
 class KeyTourApp : Application() {
@@ -14,6 +17,24 @@ class KeyTourApp : Application() {
         val km = getSharedPreferences("preferences", MODE_PRIVATE).getInt("ev_full_km", 206).coerceIn(50, 1200)
         VehiclePresentation.evFullKm = km.toDouble()
         OfflineKeyRefresh.handler = OfflineKeyRefresh.Handler { vin -> refreshOfflineKey(vin) }
+        OfficialCloud.handler = object : OfficialCloud.Handler {
+            /** 用当前登录的本人捷途账号经官方云端 STSP 下发解锁/上锁并等待最终回执（无需任何自建后端）。 */
+            override fun control(vin: String, kind: String): OfficialCloud.Result {
+                return try {
+                    val svc = VehicleProviders.service(applicationContext)
+                    val action = if (kind == "unlock") Action.UNLOCK else Action.LOCK
+                    svc.submit(action, vin, 24, 10)
+                    val result = svc.receipt(true)
+                    val ok = result.status == "success"
+                    OfficialCloud.Result(ok, if (ok) "车辆执行成功" else VehicleService.resultMessage(result))
+                } catch (e: Throwable) {
+                    val m = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+                    OfficialCloud.Result(false, if (m.contains("请先处理未确认指令")) "官方云端有未确认指令，请先到首页处理回执" else m)
+                }
+            }
+
+            override fun state(vin: String): JSONObject = VehicleProviders.service(applicationContext).state(vin)
+        }
     }
 
     /**
