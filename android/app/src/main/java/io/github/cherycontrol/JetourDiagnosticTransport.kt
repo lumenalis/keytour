@@ -17,7 +17,7 @@ class JetourDiagnosticTransport(private val base:HTTPTransport=NativeHTTPTranspo
    else->"vehicle_api"
   }
   val id=counter.incrementAndGet();val start=(System.nanoTime()/1_000_000)
-  fun data()=JSONObject().put("request_id",id).put("stage",stage)
+  fun data()=JSONObject().put("request_id",id).put("stage",stage).put("path",path.take(120))
   record("jetour.http.started",data())
   try {
    val response=base.request(method,url,headers,body,timeoutMillis)

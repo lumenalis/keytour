@@ -13,7 +13,7 @@ class StudioCarView(context: Context,provider: String,vin: String,snapshot: JSON
   val prefs=context.getSharedPreferences("studio_wheel_anchors",Context.MODE_PRIVATE)
   val custom=VehicleStickers.load(context,provider,vin)?.let {removeStudioBackground(it)}
   if(custom==null && provider=="jetour" && Car360.enabled(context)) {
-   // 捷途默认车图：本地 360° 序列帧车模，横向拖动旋转；导入自定义照片后仍显示静态照片。
+   // 捷途默认车图：本地 360° 序列帧车模，仅手动横向拖动旋转（不自动旋转）；导入自定义照片后仍显示静态照片。
    addView(Car360View(context,Car360.color(context)),LayoutParams(-1,-1))
   } else {
    val image=ImageView(context).apply {if(custom!=null)setImageBitmap(custom) else setImageResource(defaultImage(provider,ui.light));scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription="爱车车图"}

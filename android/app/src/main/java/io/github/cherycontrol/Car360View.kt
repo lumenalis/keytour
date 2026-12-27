@@ -42,7 +42,7 @@ object Car360 {
 }
 
 /**
- * 本地 360° 序列帧车模（36 帧，每帧 10°）：横向拖动旋转、松手惯性、静止缓慢自转。
+ * 本地 360° 序列帧车模（36 帧，每帧 10°）：仅手动按住横向拖动旋转，松手可带轻微惯性，不自动旋转。
  * 只绘制内置素材并处理手势，不读取车辆数据、不发送任何车控指令。
  */
 class Car360View(context: Context,private val color: String):View(context) {
@@ -69,10 +69,10 @@ class Car360View(context: Context,private val color: String):View(context) {
   ready=true
  }
 
- override fun onAttachedToWindow() {super.onAttachedToWindow();attached=true;show(Car360.indexFor(angle));startAutoSpin(AUTO_FIRST_MS)}
+ override fun onAttachedToWindow() {super.onAttachedToWindow();attached=true;show(Car360.indexFor(angle))}
  override fun onDetachedFromWindow() {attached=false;stopTimers();velocity?.recycle();velocity=null;super.onDetachedFromWindow()}
- override fun onVisibilityChanged(changedView: View,visibility: Int) {super.onVisibilityChanged(changedView,visibility);if(!ready) return;if(visibility==VISIBLE) startAutoSpin(AUTO_RESUME_MS) else stopTimers()}
- override fun onWindowVisibilityChanged(visibility: Int) {super.onWindowVisibilityChanged(visibility);if(!ready) return;if(visibility==VISIBLE) startAutoSpin(AUTO_RESUME_MS) else stopTimers()}
+ override fun onVisibilityChanged(changedView: View,visibility: Int) {super.onVisibilityChanged(changedView,visibility);if(!ready) return;if(visibility!=VISIBLE) stopTimers()}
+ override fun onWindowVisibilityChanged(visibility: Int) {super.onWindowVisibilityChanged(visibility);if(!ready) return;if(visibility!=VISIBLE) stopTimers()}
 
  override fun onDraw(canvas: Canvas) {
   val bitmap=shown ?: return
@@ -107,8 +107,8 @@ class Car360View(context: Context,private val color: String):View(context) {
     if(dragging && event.actionMasked==MotionEvent.ACTION_UP && tracker!=null) {
      tracker.addMovement(event);tracker.computeCurrentVelocity(1000)
      val rate=-tracker.xVelocity/dragSpan()*HALF_TURN
-     if(abs(rate)>FLING_MIN) startFling(rate.coerceIn(-FLING_MAX,FLING_MAX)) else startAutoSpin(AUTO_RESUME_MS)
-    } else startAutoSpin(AUTO_RESUME_MS)
+     if(abs(rate)>FLING_MIN) startFling(rate.coerceIn(-FLING_MAX,FLING_MAX))
+    }
     tracker?.recycle()
     dragging=false
     parent?.requestDisallowInterceptTouchEvent(false)
@@ -130,19 +130,7 @@ class Car360View(context: Context,private val color: String):View(context) {
   if(cached!=null) {shown=cached;invalidate()} else fetch(appContext,color,index) {bitmap->if(wanted==index) {shown=bitmap;invalidate()}}
   prefetch(appContext,color,(index+1)%Car360.FRAMES)
  }
- private fun stopTimers() {main.removeCallbacks(flingTick);main.removeCallbacks(autoTick)}
- private fun startAutoSpin(delay: Long) {
-  stopTimers()
-  if(!attached) return
-  main.postDelayed(autoTick,delay)
- }
- private val autoTick=object:Runnable {
-  override fun run() {
-   if(!attached || dragging) return
-   if(isShown) setAngle(angle+360f/Car360.FRAMES)
-   main.postDelayed(this,AUTO_STEP_MS)
-  }
- }
+ private fun stopTimers() {main.removeCallbacks(flingTick)}
  private fun startFling(rate: Float) {
   stopTimers();flingRate=rate
   main.postDelayed(flingTick,TICK_MS)
@@ -150,7 +138,7 @@ class Car360View(context: Context,private val color: String):View(context) {
  private val flingTick=object:Runnable {
   override fun run() {
    flingRate*=FLING_DECAY
-   if(abs(flingRate)<FLING_STOP) {flingRate=0f;startAutoSpin(AUTO_RESUME_MS);return}
+   if(abs(flingRate)<FLING_STOP) {flingRate=0f;return}
    setAngle(angle+flingRate*TICK_MS/1000f)
    main.postDelayed(this,TICK_MS)
   }
@@ -158,9 +146,6 @@ class Car360View(context: Context,private val color: String):View(context) {
 
  companion object {
   private const val HALF_TURN=180f
-  private const val AUTO_STEP_MS=420L
-  private const val AUTO_FIRST_MS=1100L
-  private const val AUTO_RESUME_MS=3200L
   private const val TICK_MS=16L
   private const val FLING_DECAY=0.92f
   private const val FLING_MIN=24f

@@ -5,6 +5,7 @@
 html,body{width:100%;height:100%;margin:0;overflow:hidden;background:#e9edf0;font-family:sans-serif}
 #map{position:absolute;inset:0;overflow:hidden;background:#e9edf0;touch-action:none;user-select:none;-webkit-user-select:none}
 .tile{position:absolute;left:0;top:0;width:256px;height:256px;pointer-events:none;-webkit-user-drag:none;will-change:transform}
+.tile.base{image-rendering:auto}
 .vehicle{position:absolute;left:0;top:0;width:38px;height:38px;margin:-19px 0 0 -19px;border:2px solid #6fd08c;border-radius:50%;background:#173a24;place-items:center;box-shadow:0 3px 10px rgba(0,0,0,.35);pointer-events:none;display:none;z-index:5}
 .vehicle svg{width:24px;height:24px;fill:#a9f0bd}
 .zoom{position:absolute;right:12px;bottom:12px;z-index:8;display:flex;flex-direction:column;gap:8px}
@@ -52,22 +53,29 @@ function render(){
    var wx=((tx%n)+n)%n;var key=z+'/'+wx+'/'+ty;needed.add(key);
    var el=tileEls.get(key);
    if(!el){
-    el=document.createElement('img');el.className='tile';el.alt='';el.draggable=false;
-    el.src='https://wprd0'+(1+((wx+ty)%4))+'.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scl=1&style=7&x='+wx+'&y='+ty+'&z='+z;
-    el.onload=function(){loadedTiles++;};
-    el.onerror=function(){failedTiles++;if(loadedTiles===0&&failedTiles>=6&&!state.error)fail('map-load');};
-    tilesEl.appendChild(el);tileEls.set(key,el);
+    /* 高清底图：512px 无注记地块+路网（scl=2），在页面上按 256 CSS px 显示，高分屏下不糊；
+       注记层：256px 透明 POI 与文字（style=8&ltype=4），叠加在高清底图之上。 */
+    var host='https://wprd0'+(1+((wx+ty)%4))+'.is.autonavi.com/appmaptile?lang=zh_cn&x='+wx+'&y='+ty+'&z='+z;
+    var base=document.createElement('img');base.className='tile base';base.alt='';base.draggable=false;
+    base.src=host+'&style=8&scl=2';
+    base.onload=function(){loadedTiles++;};
+    base.onerror=function(){failedTiles++;if(loadedTiles===0&&failedTiles>=6&&!state.error)fail('map-load');};
+    var label=document.createElement('img');label.className='tile label';label.alt='';label.draggable=false;
+    label.src=host+'&style=8&scl=1&ltype=4';
+    tilesEl.appendChild(base);tilesEl.appendChild(label);
+    el={base:base,label:label};tileEls.set(key,el);
    }
-   el.style.transform='translate('+(tx*256-(cx-w/2))+'px,'+(ty*256-(cy-h/2))+'px)';
+   var tf='translate('+(tx*256-(cx-w/2))+'px,'+(ty*256-(cy-h/2))+'px)';
+   el.base.style.transform=tf;el.label.style.transform=tf;
   }
  }
- tileEls.forEach(function(el,key){if(!needed.has(key)){if(el.parentNode)el.parentNode.removeChild(el);tileEls.delete(key);}});
+ tileEls.forEach(function(el,key){if(!needed.has(key)){if(el.base.parentNode)el.base.parentNode.removeChild(el.base);if(el.label.parentNode)el.label.parentNode.removeChild(el.label);tileEls.delete(key);}});
  if(point){
   var px=lngToPx(point.lng)-cx+w/2,py=latToPx(point.lat)-cy+h/2;
   markerEl.style.display='grid';
   markerEl.style.transform='translate('+px+'px,'+py+'px)';
  }else markerEl.style.display='none';
- scaleEl.textContent='高德地图底图 · 缩放 '+z;
+ scaleEl.textContent='高德高清底图 · 缩放 '+z;
 }
 function schedule(){if(!frame)frame=requestAnimationFrame(render);}
 function setZoom(z){z=Math.max(3,Math.min(18,z));if(z===view.zoom)return;view.zoom=z;render();}
@@ -90,7 +98,7 @@ function setPoint(p){
  }catch(_){fail('conversion');return;}
  if(!Number.isFinite(lng)||!Number.isFinite(lat)||Math.abs(lat)>90||Math.abs(lng)>180||(lat===0&&lng===0)){fail('conversion');return;}
  state.error='';state.token=p.token;state.longitude=lng;state.latitude=lat;
- point={lng:lng,lat:lat};view.lng=lng;view.lat=lat;view.zoom=15;
+ point={lng:lng,lat:lat};view.lng=lng;view.lat=lat;view.zoom=16;
  messageEl.hidden=true;render();
 }
 window.cheryMap=Object.freeze({
@@ -102,6 +110,6 @@ window.cheryMap=Object.freeze({
 state.ready=true;
 render();
 setTimeout(schedule,120);
-window.addEventListener('pagehide',function(){tileEls.forEach(function(el){if(el.parentNode)el.parentNode.removeChild(el);});tileEls.clear();});
+window.addEventListener('pagehide',function(){tileEls.forEach(function(el){if(el.base.parentNode)el.base.parentNode.removeChild(el.base);if(el.label.parentNode)el.label.parentNode.removeChild(el.label);});tileEls.clear();});
 })();
 </script></body></html>

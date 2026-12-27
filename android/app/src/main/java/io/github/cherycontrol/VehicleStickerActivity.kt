@@ -53,7 +53,7 @@ class VehicleStickerActivity: Activity() {
    ui.label(body,"360° 车模",15f,ui.white,true);ui.space(body,6)
    ui.label(body,when {
     custom!=null->"已使用你导入的车辆照片，首页静态展示；点下方「恢复默认」可回到 360° 车模。"
-    rotating->"首页与上方预览可左右拖动旋转（36 帧实车序列），松手有惯性，静止时缓慢自转。"
+    rotating->"首页与上方预览可按住左右拖动旋转（36 帧实车序列），松手可带惯性；不会自动旋转。"
     else->"360° 车模默认关闭，首页显示静态山海 T2 车图；想使用可点下方按钮开启。"
    },14f,ui.secondary);ui.space(body,10)
    if(rotating) {

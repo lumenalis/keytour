@@ -53,7 +53,7 @@ class JetourVehicleService(private val context:Context):VehicleGateway {
   val model=JetourModelCode.resolve(vin,row) {c().permissions(vin)}
   val params=JSONObject().put("enabled",1).put("repeat",0).put("start_minute",startMinute).put("duration_minutes",durationMinutes)
   try {
-   val ticket=c().submitFeature(vin,"charge_schedule",params,model,code,::save)
+   val ticket=logSubmit("charge_schedule","charge_schedule",2) {c().submitFeature(vin,"charge_schedule",params,model,code,::save)}
    save(ticket)
   } catch(e:STSPException) {clear();throw e}
     catch(e:JetourNTSPException) {clear();throw e}
@@ -70,6 +70,25 @@ class JetourVehicleService(private val context:Context):VehicleGateway {
   check(StatefulControl.group(control.action)==null) {"状态开关须先核对车况再执行"}
   send(control.action,control.parameters,vin,null,control)
  }
+ /** 记录一次提交的结果（不含请求体/密钥）：成功时记录是否取得回执编号 sendId；失败时记录失败分类与云端回执码。 */
+ private fun <T> logSubmit(name:String,feature:String?,platform:Int,block:()->T):T {
+  val started=System.nanoTime()/1_000_000
+  try {
+   val result=block()
+   val ticket=result as? CommandTicket
+   DiagnosticLog.current?.record("jetour.command.submit",JSONObject().put("action",name.take(80)).put("feature",feature.orEmpty()).put("platform",platform)
+    .put("has_send_id",ticket?.seq?.isNotBlank()==true).put("accepted",ticket?.accepted ?: true).put("elapsed_ms",System.nanoTime()/1_000_000-started))
+   return result
+  } catch(e: Exception) {
+   val kind=when(e) {is STSPException->"stsp_rejected";is JetourNTSPException->"ntsp_rejected";is CheryException->e.kind.ifBlank {"chery_error"};else->e.javaClass.simpleName}
+   val code=when(e) {is STSPException->e.code;is JetourNTSPException->e.code;is CheryException->e.code;else->""}
+   val sent=pending!=null
+   DiagnosticLog.current?.record("jetour.command.submit_failed",JSONObject().put("action",name.take(80)).put("feature",feature.orEmpty()).put("platform",platform)
+    .put("failure",kind.take(40)).put("cloud_code",code.filter {it.isLetterOrDigit() || it=='_' || it=='-'}.take(40))
+    .put("request_sent",sent).put("has_send_id",false).put("elapsed_ms",System.nanoTime()/1_000_000-started))
+   throw e
+  }
+ }
  @Synchronized private fun send(name:String,params:JSONObject,vin:String,basic:Action?=null,configured:ConfiguredControl?=null) {
   check(pending==null) {"请先处理未确认指令，禁止重复发送"}
   val row=vehicles().singleOrNull {it.optString("vin")==vin} ?: error("车辆不属于当前账号")
@@ -77,15 +96,16 @@ class JetourVehicleService(private val context:Context):VehicleGateway {
   val code=store.read(codeKey(vin)).orEmpty()
   require(code.isEmpty() || Regex("[0-9]{6}").matches(code))
   try {
+   val feature=STSPFeatureOptions.feature(name)
    val ticket=if(row.optString("_jetourPlatform")=="0") {
     check(code.isNotEmpty()) {"请先在车辆页面设置捷途六位控车密码"}
-    c().verifyNTSPControlPassword(vin,code)
-    c().submitNTSPCommand(vin,name,params,::save)
+    logSubmit(name,null,0) {c().verifyNTSPControlPassword(vin,code);c().submitNTSPCommand(vin,name,params,::save)}
    } else {
     val model=JetourModelCode.resolve(vin,row) {c().permissions(vin)}
-    val feature=STSPFeatureOptions.feature(name)
-    if(feature!=null)c().submitFeature(vin,feature,STSPFeatureOptions.normalized(name,params),model,code,::save)
-    else c().submitControl(vin,name,params,model,code,::save)
+    logSubmit(name,feature,2) {
+     if(feature!=null)c().submitFeature(vin,feature,STSPFeatureOptions.normalized(name,params),model,code,::save)
+     else c().submitControl(vin,name,params,model,code,::save)
+    }
    }
    save(ticket)
   } catch(e:STSPException) {clear();throw e}
@@ -95,7 +115,7 @@ class JetourVehicleService(private val context:Context):VehicleGateway {
  /** 保存本车六位控车密码（仅本机按账号+VIN 加密保存，随官方云端车控请求发送；不再同步任何自建后端）。返回 true 表示已保存。 */
  fun setControlCode(vin:String,code:String?):Boolean {check(vehicles().any {it.optString("vin")==vin});require(code==null || Regex("[0-9]{6}").matches(code));store.write(codeKey(vin),code);DiagnosticLog.current?.record("jetour.control_code.saved",JSONObject().put("configured",code!=null).put("length",code?.length ?: 0));return code!=null}
  override fun receipt(wait:Boolean):CommandResult {
-  val t=pending ?: error("没有待确认指令");check(t.seq.isNotBlank()) {"未取得回执编号，请核实车况，禁止重发"}
+  val t=pending ?: error("没有待确认指令");check(t.seq.isNotBlank()) {"未取得云端受理编号（sendId），请核实车况，禁止重发"}
   val started=System.nanoTime()/1_000_000
   return (if(wait)c().waitForCommand(t) else c().commandResult(t)).also {
    DiagnosticLog.current?.record("jetour.command.receipt",JSONObject().put("vin",t.vin).put("seq",t.seq).put("action",t.action).put("status",it.status).put("message",it.message.take(240)).put("reasons",it.reasons).put("elapsed_ms",System.nanoTime()/1_000_000-started))

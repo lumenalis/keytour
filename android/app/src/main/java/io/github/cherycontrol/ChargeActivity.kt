@@ -246,7 +246,7 @@ class ChargeActivity : Activity() {
         } else {
             pendingPanel.visibility = View.VISIBLE
             tvPending.text = "指令结果待确认 · VIN 尾号 ${ticket.vin.takeLast(4)}\n" +
-                if (ticket.seq.isBlank()) "未取得服务端回执编号，请先核实实际车况。"
+                if (ticket.seq.isBlank()) "云端未返回受理编号：可能该车型/账号未开放此功能或指令未被受理，请先核实实际车况，不要重复发送。"
                 else "请查询原回执，确认前暂不发送新的车控指令。"
         }
         renderActions()
@@ -396,7 +396,7 @@ class ChargeActivity : Activity() {
     private fun queryPending() {
         if (working) return
         val ticket = runCatching { service.pending }.getOrNull() ?: return
-        if (ticket.seq.isBlank()) { toast("未取得回执编号，请先核实实际车况"); return }
+        if (ticket.seq.isBlank()) { toast("云端未返回受理编号，可能未开放此功能或未被受理，请先核实车况"); return }
         working = true
         renderActions()
         tvResult.text = "正在查询原回执…"

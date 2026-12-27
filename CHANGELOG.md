@@ -2,6 +2,15 @@
 
 本项目遵循语义化版本。日期为发布或提交日期。
 
+## [0.6.16] - 2026-12-27
+
+### 改进
+- 360° 车模：`Car360View` 移除自动旋转（`autoTick` 与 `AUTO_*` 定时轮播），仅保留按住横向拖动与松手轻微惯性；`VehicleStickerActivity` 文案同步为「不会自动旋转」。
+- 车辆位置地图（`assets/map/index.html`）：底图由 `style=7&scl=1` 普通 256 瓦片改为 `style=8&scl=2` 512px 高清无注记底图，叠加 `style=8&scl=1&ltype=4` 透明注记层（地名 / POI 图标）；默认缩放 15 → 16，仍为免 Key 的纯栅格页面。
+- 诊断日志：`JetourDiagnosticTransport` 记录 `path`；`JetourVehicleService` 新增 `logSubmit` 记录 `jetour.command.submit`（指令名 / feature / has_send_id / accepted / 耗时）与 `jetour.command.submit_failed`（失败分类 / cloud_code / request_sent），不含请求体、密码或密钥。
+- 「待确认」文案（`MainActivity`、`ChargeActivity`、`JetourVehicleService`）：未取得 `sendId` 时明确提示「云端未返回受理编号：可能该车型/账号未开放此功能或指令未被受理，请先核实实际车况，不要重复发送」，首页按钮副标题显示「未取得受理编号」。
+- 版本号 `0.6.16`（versionCode `1000024`），内置 `release-notes-0.6.16.txt`。
+
 ## [0.6.15] - 2026-12-25
 
 ### 改进（蓝牙页云控改走官方云端，彻底移除自建后端）

@@ -5,7 +5,7 @@ import io.github.cheryvehiclesdk.*
 import org.json.JSONObject
 
 class SessionExpiredException(val credentialsCleared: Boolean): Exception("登录已过期，请重新登录")
-class PendingReceiptUnavailable: Exception("未取得服务端回执编号，请核实车况后处理旧记录，切勿重复发送")
+class PendingReceiptUnavailable: Exception("未取得云端受理编号，请核实车况后处理旧记录，切勿重复发送")
 
 enum class Action(val title: String) {
     LOCK("锁车"), UNLOCK("解锁"), FIND("鸣笛闪灯"), START("启动发动机 · 15 分钟"), STOP("熄火"),

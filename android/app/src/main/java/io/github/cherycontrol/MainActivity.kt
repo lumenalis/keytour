@@ -1623,7 +1623,7 @@ class MainActivity: Activity() {
         val top=ui.row()
         if(loading) top.addView(ProgressBar(this).apply {indeterminateTintList=ColorStateList.valueOf(ui.mint)},LinearLayout.LayoutParams(ui.dp(26),ui.dp(26))) else top.addView(ui.icon(icon,26,if(icon==R.drawable.ic_fan && !on) ui.white else accent))
         ui.weighted(top,View(this),height=1);if(badge.isNotEmpty()) top.addView(ui.text(badge,14f,if(on) accent else ui.secondary,true).apply {tag="air-value"})
-        tile.addView(top);ui.space(tile,13);tile.addView(ui.text(title,17f,ui.white,true).apply {tag="tile-title"});ui.space(tile,3);tile.addView(ui.text(if(loading) "正在执行，请等待车辆回执" else if(pending()!=null) "待确认 · 请查询原回执" else subtitle,11f,if(on) accent else ui.secondary).apply {tag="tile-subtitle";minLines=if(resources.configuration.fontScale>1.15f) 2 else 1;maxLines=2})
+        tile.addView(top);ui.space(tile,13);tile.addView(ui.text(title,17f,ui.white,true).apply {tag="tile-title"});ui.space(tile,3);tile.addView(ui.text(if(loading) "正在执行，请等待车辆回执" else if(pending()!=null) (if(pending()?.seq.isNullOrBlank()) "待确认 · 未取得受理编号" else "待确认 · 请查询原回执") else subtitle,11f,if(on) accent else ui.secondary).apply {tag="tile-subtitle";minLines=if(resources.configuration.fontScale>1.15f) 2 else 1;maxLines=2})
         ui.interactive(tile,canControl(),click);tile.contentDescription="$title，$subtitle";return tile
     }
     private fun equalizeTiles(row: LinearLayout) {
@@ -1681,7 +1681,7 @@ class MainActivity: Activity() {
         panel.addView(ui.action(if(cars.isEmpty()) "重新加载" else "选择车辆",true,!busy) {if(cars.isEmpty()) task("正在加载车辆…",{loadCars()}) else chooseCar()});root.addView(panel)
     }
     private fun pendingCard(ticket: CommandTicket) {
-        val panel=ui.panel(15,0xFF352B20.toInt(),18);ui.label(panel,"指令结果待确认 · ${ticket.vin.takeLast(4)}",14f,ui.orange,true);ui.space(panel,6);ui.label(panel,if(ticket.seq.isBlank()) "未取得服务端回执编号，请先核实实际车况。" else "请查询原回执，确认前暂不发送新的车控。",12f,ui.secondary);ui.space(panel,10)
+        val panel=ui.panel(15,0xFF352B20.toInt(),18);ui.label(panel,"指令结果待确认 · ${ticket.vin.takeLast(4)}",14f,ui.orange,true);ui.space(panel,6);ui.label(panel,if(ticket.seq.isBlank()) "云端未返回受理编号：可能该车型/账号未开放此功能或指令未被受理。请先核实实际车况，不要重复发送。" else "请查询原回执，确认前暂不发送新的车控。",12f,ui.secondary);ui.space(panel,10)
         panel.addView(ui.action("查询原回执",false,!busy && ticket.seq.isNotBlank()) {task("正在查询原指令…",{val result=service.receipt(false);if(result.status in listOf("success","failed")) {try {val fresh=readSnapshot(ticket.vin);if(selected?.optString("vin")==ticket.vin) snapshot=fresh} catch(e: SessionExpiredException) {throw e} catch(_: Exception) {invalidateSnapshot(ticket.vin)}};notice=VehicleService.resultMessage(result);noticeKind=when(result.status) {"success"->"success";"failed"->"error";else->"pending"}})});ui.space(panel,6)
         panel.addView(ui.action("处理旧记录",false,!busy) {
             confirm("仅清除本机跟踪记录？","请先核实 VIN 尾号 ${ticket.vin.takeLast(4)} 的实际车况。清除不会撤销、重发远端指令，也不代表执行成功。","已核实，仅清除") {
