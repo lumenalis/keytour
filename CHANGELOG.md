@@ -2,6 +2,15 @@
 
 本项目遵循语义化版本。日期为发布或提交日期。
 
+## [0.6.18] - 2026-12-29
+
+### 修复（桌面小组件无法加载 / 添加后显示加载失败）
+- 0.6.17 的小组件新布局 `widget_dynamic.xml`、`widget_dynamic_small.xml` 以及三个 `vehicle_widget*.xml` 预览使用了 `<View>` 标签（`widget_live_dot` 状态点、`widget_spacer` 占位）；`RemoteViews` 不允许 inflate `android.view.View`，桌面在加载小组件时抛 `InflateException`，表现为添加后加载失败或点击无响应。
+- 修复：状态点改为 `ImageView`（背景仍为 `widget_live_dot` 椭圆 drawable），弹性占位改为空 `FrameLayout`（`layout_weight=1`）；三份静态预览同步替换。
+- 新增 `WidgetLayoutTest`（3 项）：扫描所有 `widget_dynamic*.xml` / `vehicle_widget*.xml`，只允许 RemoteViews 支持的标签；校验主卡与 2×2 卡暴露同一组 `widget_*` id；校验三个默认预览存在且含电量预览条，防止同类问题回归。
+- 说明：0.6.17 的首页充电动态、高德原生 3D 地图、W1 状态总览卡设计均未改动；0.6.17 因小组件问题为短命版本，请直接升级 0.6.18。
+- 版本号 `0.6.18`（versionCode `1000026`），内置 `release-notes-0.6.18.txt`。
+
 ## [0.6.17] - 2026-12-29
 
 ### 新增

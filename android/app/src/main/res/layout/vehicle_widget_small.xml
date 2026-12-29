@@ -1,6 +1,6 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:paddingStart="10dp" android:paddingEnd="10dp" android:paddingTop="9dp" android:paddingBottom="7dp" android:background="@drawable/widget_background">
   <LinearLayout android:layout_width="match_parent" android:layout_height="20dp" android:gravity="center_vertical" android:baselineAligned="false">
-    <View android:layout_width="5dp" android:layout_height="5dp" android:background="@drawable/widget_live_dot" />
+    <ImageView android:layout_width="5dp" android:layout_height="5dp" android:background="@drawable/widget_live_dot" android:scaleType="fitXY" />
     <TextView android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:layout_marginStart="4dp" android:text="山海T2" android:textSize="12sp" android:textColor="#F1F7F3" android:fontFamily="sans-serif-medium" android:singleLine="true" />
     <ImageView android:layout_width="20dp" android:layout_height="20dp" android:padding="2dp" android:src="@drawable/widget_ic_refresh" android:scaleType="centerInside" />
   </LinearLayout>
@@ -11,7 +11,7 @@
   </LinearLayout>
   <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="476 km" android:textSize="9.5sp" android:textColor="#B9CEC2" />
   <ImageView android:layout_width="match_parent" android:layout_height="8dp" android:layout_marginTop="5dp" android:src="@drawable/widget_bar_preview" android:scaleType="fitXY" />
-  <View android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+  <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
   <LinearLayout android:layout_width="match_parent" android:layout_height="28dp" android:layout_marginTop="6dp" android:baselineAligned="false">
     <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent" android:layout_marginStart="2dp" android:layout_marginEnd="2dp" android:gravity="center" android:background="@drawable/widget_tile"><ImageView android:layout_width="13dp" android:layout_height="13dp" android:src="@drawable/widget_ic_lock" /><TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="3dp" android:text="锁车" android:textSize="9sp" android:textColor="#D9E9DF" /></LinearLayout>
     <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent" android:layout_marginStart="2dp" android:layout_marginEnd="2dp" android:gravity="center" android:background="@drawable/widget_tile"><ImageView android:layout_width="13dp" android:layout_height="13dp" android:src="@drawable/widget_ic_fan" /><TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="3dp" android:text="空调" android:textSize="9sp" android:textColor="#D9E9DF" /></LinearLayout>
