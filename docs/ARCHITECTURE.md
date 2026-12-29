@@ -214,14 +214,24 @@ RSSI 采样：连接就绪后每 100ms 读一次 RSSI，维护 20 点窗口取**
 
 ## 8. 地图
 
-- 车辆位置使用高德免 Key 栅格底图：512px 高清无注记底图（`style=8&scl=2`）叠加透明注记层（`style=8&scl=1&ltype=4`），默认缩放 16；客户端本地做 WGS84 → GCJ-02 转换后显示。
-- 底图瓦片请求只含 `x/y/z`，不带坐标、VIN 或账号信息。
-- 行程轨迹所需的 Web JS Key 需使用者自行申请并通过构建环境变量注入（见 `docs/BUILD.md`），仓库不内置任何 Key。
+- 车辆位置有两条渲染路径，由构建时注入的 `amap_android_key`（`@string/amap_android_key`）是否为空决定：
+  - **高德原生 3D 矢量地图**（配置 Key 时）：`com.amap.api:3dmap:10.0.600`，`VehicleMapActivity.initializeNativeMap()` 创建 `MapView`/`AMap`，首次进入按隐私流程调用 `MapsInitializer.updatePrivacyShow/updatePrivacyAgree`（同意记录键 `amap_sdk_v1`）；`showNative()` 用 `Marker` + `animateCamera` 显示与移动车标，惰性失败时 `disposeNativeMap()` 并自动回退栅格路径。
+  - **免 Key 高清栅格底图**（未配置 Key 或原生初始化失败）：`assets/map/index.html`，512px 高清无注记底图（`style=8&scl=2`）叠加透明注记层（`style=8&scl=1&ltype=4`），默认缩放 16。
+- 两条路径统一由 `GeoCoord.toGcj02()` 在本机完成坐标转换：STSP 上报为 WGS84、部分来源为 BD09，均转 GCJ-02；`GCJ02`/`UNKNOWN` 保持不变。
+- 栅格底图瓦片请求只含 `x/y/z`，不带坐标、VIN 或账号信息；原生 SDK 仅按高德 SDK 自身协议加载底图。
+- 高德 Android Key 需自行申请（绑定包名 `com.keytour.carkey` 与本应用签名 SHA-1），通过构建环境变量 `CHERY_AMAP_ANDROID_KEY` 或 `maps.properties` 的 `amapAndroidKey` 注入（见 `docs/BUILD.md`），仓库不内置任何 Key。行程轨迹所需的 Web JS Key 同理。
 
 ## 9. 桌面小组件
 
 - `WidgetCommandService` 接收按钮点击，控制类操作（开锁/空调/发动机等）需二次点击确认，防桌面误触。
 - 小组件刷新依赖账号会话；不同车型/平台只展示有状态证据的按钮（`WidgetCustomization`）。
+- 未自定义时使用「状态总览卡」布局（W1）：`widget_dynamic.xml`（4×2 / 4×3）与 `widget_dynamic_small.xml`（2×2），由 `WidgetArtwork.card()` 绘制深林绿渐变背景、`WidgetArtwork.chargeBar()` 绘制静态电量进度条位图（`RemoteViews` 不能运行动画）、`WidgetArtwork.vehicleBitmap()` 按尺寸降采样车辆素材；`WidgetCustomization.defaults()` 随卡片规格给出默认按钮（完整/宽卡 4 个，小卡 2 个）。已自定义的小组件继续走原布局与样式。
+- `previewLayout/initialLayout` 为对应 W1 静态预览（`vehicle_widget*.xml`）。
+
+## 9.1 首页充电动态与轮询
+
+- 仅默认首页现有电量位置：`studioHome()` 顶部电量槽与 `legacyDashboard()/hero()` 电量进度条在 `chargeStatus == "1"` 时改用 `ChargeBarView`（`ValueAnimator` 流动高光 + 末端呼吸光点），电量数值与「电量 · 充电中」标签高亮，状态行显示「⚡ 充电中」或「已插枪」；自定义画布卡片（`HomeCanvas`）不改。
+- `MainActivity.scheduleChargeRefresh()` / `chargeRefresh`：前台、默认首页、无弹窗、非编辑布局且车况充电中时，每 15 秒经 `VehicleExecution.execute` 静默调用 `gateway.state(vin)` 并 `acceptSnapshot` + `render()`；不置 `busy`、不显示 loading；离开首页/切后台/弹窗/编辑或 `chargeStatus != 1` 即停止。
 
 ## 10. 线程与安全边界
 

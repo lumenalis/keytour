@@ -19,6 +19,10 @@ fun webMapServiceHost(): String = providers.environmentVariable("CHERY_AMAP_WEB_
     .getOrElse(mapCredentials.getProperty("amapWebServiceHost", "")).also {
         require(it.isEmpty() || Regex("https://[A-Za-z0-9.-]+(?::443)?/_AMapService").matches(it)) {"Web map serviceHost must be an HTTPS proxy URL ending in /_AMapService"}
     }
+fun androidMapKey(): String = providers.environmentVariable("CHERY_AMAP_ANDROID_KEY")
+    .getOrElse(mapCredentials.getProperty("amapAndroidKey", "")).also {
+        require(it.isEmpty() || Regex("[A-Za-z0-9]{16,128}").matches(it)) {"Invalid local Android map key configuration"}
+    }
 
 val bundledVehicleSDKVersion = rootProject.file("../sdk/chery-vehicle-sdk/android/VERSION").readText().trim().also {
     require(Regex("[0-9]+\\.[0-9]+\\.[0-9]+").matches(it)) {"Invalid bundled vehicle SDK version"}
@@ -31,11 +35,13 @@ android {
         minSdk = 26
         targetSdk = 35
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 1_000_024
-        versionName = "0.6.16"
+        versionCode = 1_000_025
+        versionName = "0.6.17"
         resValue("string", "vehicle_sdk_version", bundledVehicleSDKVersion)
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+    // 高德 3D 地图 SDK 的 .so 体积较大：压缩打包以减小更新包下载量（安装时解压到应用目录）。
+    packaging { jniLibs { useLegacyPackaging = true } }
     kotlinOptions { jvmTarget = "17" }
     // 旧版 Ingeek 蓝牙模块已移除；HomeKey 等兼容实现来自 src/noBle
     sourceSets["main"].java.srcDir("src/noBle/java")
@@ -57,10 +63,12 @@ android {
             if(providers.gradleProperty("cheryMapValidation").orNull=="true") signingConfig=signingConfigs.getByName("release")
             resValue("string", "amap_web_key", webMapKey())
             resValue("string", "amap_web_service_host", webMapServiceHost())
+            resValue("string", "amap_android_key", androidMapKey())
         }
         release {
             resValue("string", "amap_web_key", webMapKey())
             resValue("string", "amap_web_service_host", webMapServiceHost())
+            resValue("string", "amap_android_key", androidMapKey())
             isMinifyEnabled = false
             isDebuggable = false
             signingConfig = signingConfigs.getByName("release")
@@ -68,6 +76,7 @@ android {
     }
 }
 dependencies {
+    implementation("com.amap.api:3dmap:10.0.600")
     implementation(project(":chery-sdk"))
     implementation(project(":jetour-ble"))
     androidTestImplementation("androidx.test:runner:1.6.2")

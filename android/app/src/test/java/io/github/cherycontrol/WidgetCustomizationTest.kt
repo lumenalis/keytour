@@ -22,7 +22,7 @@ class WidgetCustomizationTest {
   assertFalse(WidgetCustomization.available("toggleAir","jetour"));assertFalse(WidgetCustomization.available("toggleEngine","jetour"))
   assertTrue(WidgetCustomization.available("toggleLock","jetour"));assertTrue(WidgetCustomization.available("airOn","jetour"));assertTrue(WidgetCustomization.available("refresh","jetour"))
   val defaults=WidgetCustomization.defaults("full").filter {WidgetCustomization.available(it,"jetour")}
-  assertEquals(listOf("toggleLock","findCar","windowVent","windowClose"),defaults)
+  assertEquals(listOf("toggleLock","findCar","tailgateOpen"),defaults)
  }
  @Test fun customizationPersistsAndSurvivesSiblingSync() {val source=WidgetRecord(1,"r1","t1","LVTDEMA1234567890","car","account",snapshot=JSONObject().put("engineState","1"));val customized=source.copy(id=2,revision="r2",token="t2",layoutCode="receipt,lock",sticker="custom",stickerCode=WidgetPngCode.encode(png()),temperature=29);val roundTrip=WidgetRecord.parse(customized.json());assertEquals(customized.layoutCode,roundTrip.layoutCode);val synced=WidgetStateSync.sibling(roundTrip,source)!!;assertEquals(customized.stickerCode,synced.stickerCode);assertEquals("receipt,lock",synced.layoutCode);assertEquals(29,synced.temperature)}
 }

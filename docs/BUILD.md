@@ -47,16 +47,30 @@ gradlew.bat :jetour-ble:testDebugUnitTest :app:testDebugUnitTest :app:assembleDe
 
 ## 4. 可选配置（均可留空）
 
-### 4.1 行程轨迹地图的 Web JS Key（可选）
+### 4.1 高德 Key（均为可选）
 
-车辆位置地图使用高德免 Key 栅格底图，**无需任何 Key**。只有「行程记录」中的轨迹地图需要你自己的高德 Web JS Key，以及可选的 `_AMapService` 代理地址。通过环境变量注入，**不要**写进仓库：
+**车辆位置地图（原生 3D 矢量地图）**：在高德开放平台创建「Android 平台」Key，绑定包名 `com.keytour.carkey` 与本应用签名证书的 SHA-1（当前发布签名证书 SHA-1 为 `1a3a380828e0e6314cc031bca13360a3a8c694b4`，用 `keytool` 或 `apksigner verify --print-certs` 可自行核对）。通过环境变量或 `maps.properties` 注入，**不要**写进仓库：
+
+```bash
+export CHERY_AMAP_ANDROID_KEY=你的高德AndroidKey
+```
+
+或在本机 `~/.android/chery-control-release/maps.properties` 写：
+
+```properties
+amapAndroidKey=你的高德AndroidKey
+```
+
+配置后构建产物使用高德 3D 矢量地图 SDK（`com.amap.api:3dmap:10.0.600`，Manifest 通过 `@string/amap_android_key` 注入）；未配置时 `amap_android_key` 为空，App 自动回退到免 Key 的高清栅格底图，**无需任何 Key 也能正常看车辆位置**。
+
+**行程轨迹地图（Web JS Key，可选）**：只有「行程记录」中的轨迹地图需要你自己的高德 Web JS Key，以及可选的 `_AMapService` 代理地址：
 
 ```bash
 export CHERY_AMAP_WEB_KEY=你的高德WebJSKey
 export CHERY_AMAP_WEB_SERVICE_HOST=https://你的代理域名/_AMapService   # 可选，仅当使用 Web 服务代理时需要
 ```
 
-或在本机 `~/.android/chery-control-release/maps.properties` 写：
+或在本机 `maps.properties` 写：
 
 ```properties
 amapWebKey=你的高德WebJSKey

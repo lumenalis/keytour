@@ -59,11 +59,16 @@ Map data and tiles are © 高德地图 (Amap / AutoNavi) and are governed by the
 of service and privacy policy, not by the MIT License of this project:
   Terms:   https://www.amap.com/terms
   Privacy: https://lbs.amap.com/pages/privacy/
-No AMap JavaScript SDK, Web API key, native SDK, or phone location permission is used.
+When the builder supplies their own optional AMap Android SDK key, the vehicle map page
+uses the AMap Android 3D Map SDK (com.amap.api:3dmap:10.0.600, © 高德地图 / AutoNavi),
+whose use is governed by AMap's terms and SDK privacy policy; the SDK is initialized only
+after an explicit in-app consent prompt. Without such a key (including the default public
+build) the map falls back to the raster tiles above and no native SDK is initialized.
 The optional trip-track map (if you configure your own Web JS API key) is loaded only
 after an explicit in-app consent prompt and remains subject to AMap's terms.
-Vehicle coordinates are converted WGS84 → GCJ-02 locally for display; they are not
-sent to the tile server.
+No phone location permission is used by the map page; vehicle coordinates come from the
+vehicle status snapshot and are converted WGS84/BD09 → GCJ-02 locally for display; they
+are not sent to the tile server by this app.
 
 4. App icon / 应用图标
 ----------------------

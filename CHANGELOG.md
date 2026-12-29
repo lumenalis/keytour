@@ -2,6 +2,21 @@
 
 本项目遵循语义化版本。日期为发布或提交日期。
 
+## [0.6.17] - 2026-12-29
+
+### 新增
+- 首页充电动态显示（仅默认首页现有电量位置，不改卡片布局）：`ChargeBarView`（流动高光 + 末端呼吸光点的 `ValueAnimator` 进度条）接入 `studioHome()` 顶部电量槽与 `legacyDashboard()/hero()` 电量进度条；`chargeStatus=1` 时电量数值与「电量 · 充电中」标签高亮、状态行追加「⚡ 充电中」（`=2` 显示「已插枪」）。
+- 前台充电轮询：`MainActivity` 在默认首页且车况充电中时每 15 秒经 `VehicleExecution.execute` 静默刷新一次（不置 `busy`、不弹 loading），离开首页/后台/弹窗/编辑布局时停止，`chargeStatus` 非 1 自动停。
+
+### 改进
+- 车辆位置地图接入高德 Android 3D 矢量地图 SDK（`com.amap.api:3dmap:10.0.600`）：`VehicleMapActivity` 新增 `initializeNativeMap()/showNative()/disposeNativeMap()`，保留隐私同意流程（`amap_sdk_v1`）；`GeoCoord` 将 WGS84/BD09 统一转 GCJ-02（新增 `GeoCoordTest` 4 项）。通过 `resValue` 注入 `amap_android_key`（`CHERY_AMAP_ANDROID_KEY` 或 `maps.properties` 的 `amapAndroidKey`），为空时自动回退 0.6.16 的 WebView 高清栅格地图。
+- 桌面小组件改为「状态总览卡」（W1，未自定义时默认生效）：新增 `widget_dynamic.xml` 主卡与 `widget_dynamic_small.xml` 2×2 专用布局、横向图标磁贴 cell 与 28dp 行布局、`WidgetArtwork.card/chargeBar/vehicleBitmap` 位图绘制；显示电量大字、综合续航、充电进度条、锁车/充电状态标签与 4 个快捷按钮（2×2 为 2 个）。`WidgetCustomization.defaults()` 按键随卡片规格变化，三个 `previewLayout/initialLayout` 更新为 W1 样式；自定义外观与原有安全逻辑保持不变。
+
+### 测试
+- `app` 单测 280 项（含 `GeoCoordTest` 4 项）、`jetour-ble` 47 项（6 项跳过），全部通过。
+- 说明：本版本桌面小组件与高德原生地图未在真机/模拟器做截图验证（构建环境无可用设备），以编译与单测为准。
+- 版本号 `0.6.17`（versionCode `1000025`），内置 `release-notes-0.6.17.txt`。
+
 ## [0.6.16] - 2026-12-27
 
 ### 改进

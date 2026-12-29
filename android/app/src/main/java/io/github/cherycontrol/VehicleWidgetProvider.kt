@@ -13,7 +13,6 @@ open class VehicleWidgetProvider: AppWidgetProvider() {
  override fun onAppWidgetOptionsChanged(c: Context,m: AppWidgetManager,id: Int,options: Bundle) {render(c,id)}
  override fun onDeleted(c: Context,ids: IntArray) {ids.forEach {runCatching {WidgetStore(c).remove(it)}};runCatching {WidgetRefreshSchedule.ensure(c)}}
  companion object {
-  val buttons=mapOf("LOCK" to R.id.widget_LOCK,"AIR" to R.id.widget_AIR,"ENGINE" to R.id.widget_ENGINE,"FIND" to R.id.widget_FIND,"CLOSE" to R.id.widget_CLOSE,"VENT" to R.id.widget_VENT,"REFRESH" to R.id.widget_refresh,"RECEIPT" to R.id.widget_receipt)
   val providers=listOf(VehicleWidgetProvider::class.java,VehicleSmallWidgetProvider::class.java,VehicleWideWidgetProvider::class.java)
   fun owns(c: Context,id: Int)=AppWidgetManager.getInstance(c).getAppWidgetInfo(id)?.provider in providers.map {android.content.ComponentName(c,it)}
   fun style(c: Context,id: Int): String {
@@ -52,11 +51,14 @@ open class VehicleWidgetProvider: AppWidgetProvider() {
    if(all.size>selected.size) layoutError="仅显示前 ${selected.size}/${all.size} 项，请拉大组件"
    val plan=design.plan(style,selected.size,size.first,size.second)
    val dense=style=="full" && selected.isNotEmpty() && (selected.size>6 || !plan.showHero)
-   val v=RemoteViews(c.packageName,R.layout.widget_dynamic)
+   val w1=!customized
+   val small=w1 && style=="small"
+   val v=RemoteViews(c.packageName,if(small) R.layout.widget_dynamic_small else R.layout.widget_dynamic)
    val opacity=(r?.backgroundOpacity ?: 100).coerceIn(0,100)
    val base=design.backgroundRGB()
    val fill=android.graphics.Color.argb(opacity*255/100,android.graphics.Color.red(base),android.graphics.Color.green(base),android.graphics.Color.blue(base))
-   v.setImageViewBitmap(R.id.widget_background_image,WidgetArtwork.rounded(size.first,size.second,design.radius,fill))
+   if(w1) v.setImageViewBitmap(R.id.widget_background_image,WidgetArtwork.card(size.first,size.second,design.radius))
+   else v.setImageViewBitmap(R.id.widget_background_image,WidgetArtwork.rounded(size.first,size.second,design.radius,fill))
    val light=customized && design.lightBackground()
    if(customized) {
     v.setTextColor(R.id.widget_title,design.legible(0xfff1f7f3.toInt()));v.setTextColor(R.id.widget_compact_state,design.legible(0xffa7b7ae.toInt()))
@@ -67,15 +69,46 @@ open class VehicleWidgetProvider: AppWidgetProvider() {
    }
    val setup=Intent(c,if(inactive) MainActivity::class.java else WidgetConfigureActivity::class.java).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,id).setData(Uri.parse("chery-widget://configure/$id"))
    if(!preview) v.setOnClickPendingIntent(R.id.widget_title,PendingIntent.getActivity(c,id,setup,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
-   v.setTextViewText(R.id.widget_title,if(valid) {if(style=="small") "爱车 · ${r!!.vin.takeLast(4)}" else r!!.name} else if(inactive) VehicleProviders.title(r!!.provider)+" · 暂未启用" else "点击绑定爱车")
-   val range=if(valid) VehiclePresentation.combinedRange(r!!.snapshot) else "—"
-   v.setTextViewText(R.id.widget_state,"$range km")
+   v.setTextViewText(R.id.widget_title,if(valid) {if(w1) r!!.name.ifBlank {"爱车"} else if(style=="small") "爱车 · ${r!!.vin.takeLast(4)}" else r!!.name} else if(inactive) VehicleProviders.title(r!!.provider)+" · 暂未启用" else "点击绑定爱车")
+   v.setViewVisibility(R.id.widget_live_dot,if(w1 && valid) android.view.View.VISIBLE else android.view.View.GONE)
+   val snap=if(valid) r!!.snapshot else org.json.JSONObject()
+   val chargeRaw=snap.optString("chargeStatus").trim()
+   val charging=valid && chargeRaw=="1"
+   val plugged=valid && chargeRaw=="2"
+   val socText=if(valid) VehiclePresentation.battery(snap) else "—"
+   val socNum=socText.toDoubleOrNull()
+   val range=if(valid) VehiclePresentation.combinedRange(snap) else "—"
+   v.setTextViewText(R.id.widget_state,if(small) "$range km" else "综合续航 $range km")
    v.setTextViewText(R.id.widget_compact_state,"综合续航 $range km")
    v.setTextViewText(R.id.widget_climate,if(valid) "空调 ${r!!.temperature}℃ · ${r.minutes} 分钟 · 缓存车况" else "登录后绑定车辆")
-   v.setViewVisibility(R.id.widget_hero,if(style=="full" && !dense && selected.isNotEmpty()) android.view.View.VISIBLE else android.view.View.GONE)
-   v.setViewVisibility(R.id.widget_compact_state,if((style=="wide" && selected.size<=4) || dense) android.view.View.VISIBLE else android.view.View.GONE)
-   v.setViewVisibility(R.id.widget_refresh,if(legacy) android.view.View.VISIBLE else android.view.View.GONE)
-   v.setViewVisibility(R.id.widget_receipt,if(legacy) android.view.View.VISIBLE else android.view.View.GONE)
+   val w1Hero=w1 && !dense && (small || selected.isNotEmpty())
+   v.setViewVisibility(R.id.widget_hero,if(w1Hero || (!w1 && style=="full" && !dense && selected.isNotEmpty())) android.view.View.VISIBLE else android.view.View.GONE)
+   v.setViewVisibility(R.id.widget_compact_state,if(w1) (if(dense && selected.isNotEmpty()) android.view.View.VISIBLE else android.view.View.GONE) else (if((style=="wide" && selected.size<=4) || dense) android.view.View.VISIBLE else android.view.View.GONE))
+   v.setViewVisibility(R.id.widget_refresh,if(legacy || w1) android.view.View.VISIBLE else android.view.View.GONE)
+   v.setViewVisibility(R.id.widget_receipt,if(legacy || w1) android.view.View.VISIBLE else android.view.View.GONE)
+   if(w1) {
+    v.setTextViewText(R.id.widget_soc,socText)
+    v.setTextViewText(R.id.widget_soc_unit,if(socNum!=null) "%" else "")
+    v.setTextViewText(R.id.widget_soc_label,"电量")
+    v.setViewVisibility(R.id.widget_soc_label,if(small) android.view.View.GONE else android.view.View.VISIBLE)
+    val barWidth=(size.first-(if(small) 22 else 28)).coerceAtLeast(40)
+    if(socNum!=null && socNum in 0.0..100.0) {
+     val accent=if(socNum<20) 0xFFF59E0B.toInt() else 0xFF34D399.toInt()
+     v.setImageViewBitmap(R.id.widget_charge_bar,WidgetArtwork.chargeBar(barWidth,8,socNum.toFloat(),charging,accent))
+     v.setViewVisibility(R.id.widget_charge_bar,android.view.View.VISIBLE)
+     v.setContentDescription(R.id.widget_charge_bar,if(charging) "动力电池充电中 ${socText}%" else "动力电池电量 ${socText}%")
+    } else v.setViewVisibility(R.id.widget_charge_bar,android.view.View.GONE)
+    val lock=snap.optString("doorLock")
+    v.setTextViewText(R.id.widget_lock_chip,when(lock) {"0"->"已锁车";"1"->"未锁车";else->"锁车未知"})
+    v.setTextColor(R.id.widget_lock_chip,if(lock=="1") 0xFFFFD08B.toInt() else 0xFFD9E9DF.toInt())
+    v.setViewVisibility(R.id.widget_lock_chip,if(valid && !small) android.view.View.VISIBLE else android.view.View.GONE)
+    v.setTextViewText(R.id.widget_charge_chip,if(charging) "⚡ 充电中" else if(plugged) "已插枪" else "")
+    v.setViewVisibility(R.id.widget_charge_chip,if(valid && (charging || plugged)) android.view.View.VISIBLE else android.view.View.GONE)
+    v.setViewVisibility(R.id.widget_climate,if(valid && style=="full" && !small && w1Hero) android.view.View.VISIBLE else android.view.View.GONE)
+   } else {
+    v.setViewVisibility(R.id.widget_soc,android.view.View.GONE);v.setViewVisibility(R.id.widget_soc_unit,android.view.View.GONE);v.setViewVisibility(R.id.widget_soc_label,android.view.View.GONE)
+    v.setViewVisibility(R.id.widget_charge_bar,android.view.View.GONE);v.setViewVisibility(R.id.widget_lock_chip,android.view.View.GONE);v.setViewVisibility(R.id.widget_charge_chip,android.view.View.GONE);v.setViewVisibility(R.id.widget_live_dot,android.view.View.GONE)
+   }
    var status=if(valid) {if(pending!=null && !r!!.running) {if(pending.vin==r.vin) "有未确认指令 · 点此查询回执" else "另一车辆有未确认指令"} else r!!.status} else if(inactive) "请在 App 切换到${VehicleProviders.title(r!!.provider)}" else "需要登录或重新绑定车辆"
    if(layoutError.isNotEmpty() && valid && pending==null) status=layoutError
    fun actionIntent(key: String,operation: String): PendingIntent {
@@ -89,15 +122,15 @@ open class VehicleWidgetProvider: AppWidgetProvider() {
     v.setOnClickPendingIntent(R.id.widget_status,actionIntent("status",if(pending!=null) "RECEIPT" else "REFRESH"))
    }
    val group=mapOf("toggleLock" to "LOCK","toggleAir" to "AIR","toggleEngine" to "ENGINE")
-   val columns=if(customized) plan.columns else if(legacy && style=="full") 3 else WidgetCustomization.columns(selected.size,style)
+   val columns=if(customized) plan.columns else WidgetCustomization.columns(selected.size,style)
    v.removeAllViews(R.id.widget_grid)
    selected.chunked(columns).forEach {row->
-    val rowLayout=if(!customized) R.layout.widget_dynamic_row else when(design.rowHeight()) {
+    val rowLayout=if(!customized) (if(small) R.layout.widget_dynamic_row_28 else R.layout.widget_dynamic_row) else when(design.rowHeight()) {
      40->R.layout.widget_dynamic_row_40;48->R.layout.widget_dynamic_row_48;56->R.layout.widget_dynamic_row_56;64->R.layout.widget_dynamic_row_64;72->R.layout.widget_dynamic_row_72;else->R.layout.widget_dynamic_row_80
     }
     val rv=RemoteViews(c.packageName,rowLayout)
     row.forEach {key->
-     val cell=RemoteViews(c.packageName,if(customized && design.buttonSize=="large") R.layout.widget_dynamic_cell_large else if(if(customized) design.buttonSize=="compact" else style=="small" || dense) R.layout.widget_dynamic_cell_small else R.layout.widget_dynamic_cell)
+     val cell=RemoteViews(c.packageName,if(customized && design.buttonSize=="large") R.layout.widget_dynamic_cell_large else if(if(customized) design.buttonSize=="compact" else small || dense || style=="small") R.layout.widget_dynamic_cell_small else R.layout.widget_dynamic_cell)
      val next=if(valid && key in group) WidgetToggle.next(group.getValue(key),r!!.snapshot) else null
      val op=if(key in group) next?.let {"SET_${it.name}"} ?: "REFRESH" else WidgetCustomization.explicit.getValue(key)
      val armed=valid && pending==null && r!!.armed==op && System.currentTimeMillis()<r.expires
@@ -148,18 +181,23 @@ open class VehicleWidgetProvider: AppWidgetProvider() {
     }
     v.addView(R.id.widget_grid,rv)
    }
-   val sticker=when(r?.sticker ?: "auto") {"auto"->if(style=="full") "suv" else "none";else->r!!.sticker}
+   val sticker=when(r?.sticker ?: "auto") {"auto"->if(w1) {if(small) "none" else "suv"} else if(style=="full") "suv" else "none";else->r!!.sticker}
    val custom=if(sticker=="custom") runCatching {WidgetStickerImage.bitmap(r!!.stickerCode)}.getOrNull() else null
    val showSticker=sticker in setOf("car","suv") || custom!=null
    if(sticker=="custom" && custom==null && valid && pending==null) status+="；PNG 贴纸码无效，请重新配置"
-   val large=selected.isEmpty();val medium=style!="full" && selected.size in 1..2
-   v.setViewVisibility(R.id.widget_grid,if(large) android.view.View.GONE else android.view.View.VISIBLE)
-   v.setViewVisibility(R.id.widget_large_sticker,if(large && showSticker) android.view.View.VISIBLE else android.view.View.GONE)
+   val large=selected.isEmpty();val medium=customized && style!="full" && selected.size in 1..2
+   v.setViewVisibility(R.id.widget_large_sticker,if(large && showSticker && !small) android.view.View.VISIBLE else android.view.View.GONE)
    v.setViewVisibility(R.id.widget_medium_sticker,if(medium && showSticker) android.view.View.VISIBLE else android.view.View.GONE)
-   v.setViewVisibility(R.id.widget_header_sticker,if((style!="full" || dense) && !large && !medium && showSticker) android.view.View.VISIBLE else android.view.View.GONE)
-   v.setViewVisibility(R.id.widget_hero_sticker,if(showSticker) android.view.View.VISIBLE else android.view.View.GONE)
+   v.setViewVisibility(R.id.widget_header_sticker,if(!small && !(w1 && w1Hero) && (style!="full" || dense) && !large && !medium && showSticker) android.view.View.VISIBLE else android.view.View.GONE)
+   v.setViewVisibility(R.id.widget_hero_sticker,if(showSticker && !small && (!w1 || w1Hero)) android.view.View.VISIBLE else android.view.View.GONE)
+   val suvRes=if(r?.provider=="jetour") R.drawable.studio_t2 else R.drawable.studio_suv
+   val heroBitmap=if(w1 && custom==null && sticker=="suv") runCatching {WidgetArtwork.vehicleBitmap(c,suvRes,118,68)}.getOrNull() else null
    for(view in listOf(R.id.widget_large_sticker,R.id.widget_medium_sticker,R.id.widget_header_sticker,R.id.widget_hero_sticker)) {
-    if(custom!=null) v.setImageViewBitmap(view,custom) else v.setImageViewResource(view,if(sticker=="car") R.drawable.widget_sedan else R.drawable.widget_car)
+    when {
+     custom!=null -> v.setImageViewBitmap(view,custom)
+     view==R.id.widget_hero_sticker && heroBitmap!=null -> v.setImageViewBitmap(view,heroBitmap)
+     else -> v.setImageViewResource(view,if(sticker=="car") R.drawable.widget_sedan else R.drawable.widget_car)
+    }
    }
    val feedback=when {r?.running==true->"running"; pending!=null->"pending";r?.armed?.isNotBlank()==true && System.currentTimeMillis()<r.expires->"confirm";else->r?.feedback ?: "info"}
    val feedbackColor=if(light) when(feedback) {"running"->0xff145c87.toInt();"success"->0xff176b40.toInt();"error"->0xffa32626.toInt();"pending","confirm"->0xff865500.toInt();else->0xff34473a.toInt()} else when(feedback) {"running"->0xff9bddff.toInt();"success"->0xffa7f3bd.toInt();"error"->0xffffaaa5.toInt();"pending","confirm"->0xffffda8b.toInt();else->0xffcbd8d0.toInt()}
@@ -179,7 +217,11 @@ open class VehicleWidgetProvider: AppWidgetProvider() {
      v.setViewPadding(stickerView,padding,padding,padding,padding)
     }
    }
-   v.setTextViewText(R.id.widget_status,prefix+status+(if(r!=null) "\n"+WidgetFreshness.label(r.snapshot) else ""))
+   if(small) {
+    val showFooter=!valid || pending!=null || r?.running==true || !r?.armed.isNullOrBlank() || r?.feedback=="error" || layoutError.isNotEmpty()
+    v.setViewVisibility(R.id.widget_footer,if(showFooter) android.view.View.VISIBLE else android.view.View.GONE)
+   }
+   v.setTextViewText(R.id.widget_status,prefix+status+(if(r!=null) (if(small) " · "+WidgetFreshness.label(r.snapshot) else "\n"+WidgetFreshness.label(r.snapshot)) else ""))
    v.setTextColor(R.id.widget_status,if(valid && r!=null && !r.running && r.armed.isEmpty() && pending==null && WidgetFreshness.expired(r.snapshot)) (if(customized) design.legible(0xffffbf77.toInt()) else 0xffffbf77.toInt()) else color)
    v.setViewVisibility(R.id.widget_progress,if(r?.running==true) android.view.View.VISIBLE else android.view.View.GONE)
    return v

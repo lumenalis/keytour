@@ -15,7 +15,8 @@ object WidgetCustomization {
   return result
  }
  fun capacity(style: String)=when(style) {"small"->4;"wide"->8;else->14}
- fun defaults(style: String)=if(style=="full") listOf("toggleLock","toggleAir","toggleEngine","findCar","windowVent","windowClose") else listOf("toggleLock","toggleEngine","toggleAir","findCar")
+ /** W1 状态总览卡：4×3 与 4×2 默认 4 个高频键（车锁 / 空调 / 寻车 / 尾门），2×2 默认保留 2 个键。 */
+ fun defaults(style: String)=when(style) {"full","wide"->listOf("toggleLock","toggleAir","findCar","tailgateOpen");else->listOf("toggleLock","toggleAir")}
  fun parse(code: String,style: String): List<String> {
   require(code.toByteArray(Charsets.UTF_8).size<=512) {"布局码最多 512 字节"}
   val trimmed=code.trim()

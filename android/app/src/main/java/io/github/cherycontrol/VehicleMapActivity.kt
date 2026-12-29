@@ -4,6 +4,9 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -14,6 +17,15 @@ import android.view.WindowInsets
 import android.widget.*
 import android.webkit.*
 import android.net.http.SslError
+import com.amap.api.maps.AMap
+import com.amap.api.maps.CameraUpdateFactory
+import com.amap.api.maps.MapView
+import com.amap.api.maps.MapsInitializer
+import com.amap.api.maps.model.BitmapDescriptor
+import com.amap.api.maps.model.BitmapDescriptorFactory
+import com.amap.api.maps.model.LatLng
+import com.amap.api.maps.model.Marker
+import com.amap.api.maps.model.MarkerOptions
 import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.ByteArrayInputStream
@@ -33,6 +45,10 @@ class VehicleMapActivity: Activity() {
  private lateinit var failure: LinearLayout
  private lateinit var failureScroll: ScrollView
  private var mapView: WebView?=null
+ private var nativeMap: MapView?=null
+ private var aMap: AMap?=null
+ private var marker: Marker?=null
+ private var nativeLoaded=false
  private var pointToken=""
  private var deliveredToken=""
  private var pageEpoch=0
@@ -47,8 +63,11 @@ class VehicleMapActivity: Activity() {
  private val provider get()=intent.getStringExtra("provider").orEmpty()
  private val name get()=intent.getStringExtra("name").orEmpty().take(60).ifBlank {"我的爱车"}
  private val preview get()=applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE!=0 && intent.getBooleanExtra("preview",false)
- private val loadingTimeout=Runnable {if(!loaded && !isDestroyed && mapView!=null) showFailure("地图加载超时","请检查网络后重试。")}
+ private val loadingTimeout=Runnable {if(!loaded && !isDestroyed && (mapView!=null || nativeMap!=null)) showFailure("地图加载超时","请检查网络后重试；若使用高德原生地图，请确认已配置有效的高德 Android Key。")}
  private val poll=object: Runnable {override fun run() {pollMap();if(resumed && mapView!=null) handler.postDelayed(this,500)}}
+ /** 配置了高德开放平台 Android Key 时使用原生 3D 矢量地图（M1）；否则回退免 Key 高清栅格地图。 */
+ private fun nativeAvailable()=runCatching {getString(R.string.amap_android_key).trim().isNotEmpty()}.getOrDefault(false)
+ private fun consentKey()=if(nativeAvailable()) "amap_sdk_v1" else "amap_web_v1"
  override fun onCreate(state: Bundle?) {
   super.onCreate(state)
   val root=ui.column().apply {setBackgroundColor(ui.bg)}
@@ -81,18 +100,50 @@ class VehicleMapActivity: Activity() {
   prepareMap()
  }
  private fun prepareMap() {
-  if(!privacy.getBoolean("amap_web_v1",false)) {
+  if(!privacy.getBoolean(consentKey(),false)) {
    failure.removeAllViews();ui.label(failure,"在 App 内查看地图",18f,ui.white,true);ui.space(failure,12)
-   ui.label(failure,"地图底图由高德提供。本页面会联网加载高德地图底图，车辆坐标仅用于在地图上显示车辆位置，并产生必要的网络/设备信息。不申请手机定位权限。",14f,ui.secondary)
+   val provider=if(nativeAvailable()) "高德地图 SDK（原生矢量地图）" else "高德地图底图"
+   ui.label(failure,"地图由${provider}提供。本页面会联网加载高德地图服务，车辆坐标仅用于在地图上显示车辆位置，并产生必要的网络/设备信息。不申请手机定位权限。",14f,ui.secondary)
    ui.space(failure,14);failure.addView(ui.action("查看高德隐私政策") {openPrivacy()});ui.space(failure,8)
    failure.addView(ui.action("同意并显示地图",true) {
-    if(privacy.edit().putBoolean("amap_web_v1",true).commit()) initializeMap() else status.text="同意状态保存失败，请重试"
+    if(privacy.edit().putBoolean(consentKey(),true).commit()) initializeMap() else status.text="同意状态保存失败，请重试"
    });ui.space(failure,8);failure.addView(ui.action("暂不使用") {finish()});failureScroll.visibility=View.VISIBLE;status.text="首次使用前，请阅读地图服务说明";return
   }
   initializeMap()
  }
- @Suppress("DEPRECATION")
  private fun initializeMap() {
+  if(mapView!=null || nativeMap!=null) return
+  if(nativeAvailable()) {
+   try {initializeNativeMap();return} catch(_: Throwable) {disposeNativeMap()}
+  }
+  initializeWebMap()
+ }
+ private fun initializeNativeMap() {
+  MapsInitializer.updatePrivacyShow(this,true,true)
+  MapsInitializer.updatePrivacyAgree(this,true)
+  val view=MapView(this);nativeMap=view
+  mapHost.addView(view,0,FrameLayout.LayoutParams(-1,-1))
+  view.onCreate(null)
+  val map=view.map;aMap=map
+  map.mapType=AMap.MAP_TYPE_NORMAL
+  map.uiSettings.apply {
+   isZoomControlsEnabled=true;isCompassEnabled=true;isScaleControlsEnabled=true;isMyLocationButtonEnabled=false
+   isRotateGesturesEnabled=true;isTiltGesturesEnabled=true;isZoomGesturesEnabled=true;isScrollGesturesEnabled=true
+  }
+  map.setOnMapLoadedListener {
+   if(nativeMap!==view) return@setOnMapLoadedListener
+   nativeLoaded=true;loaded=true;handler.removeCallbacks(loadingTimeout)
+   if(location!=null) displayedPoint=location
+   updateStatus();setControls()
+  }
+  map.setOnMarkerClickListener {true}
+  failureScroll.visibility=View.GONE
+  handler.postDelayed(loadingTimeout,20000)
+  if(resumed) view.onResume()
+  readLocation()
+ }
+ @Suppress("DEPRECATION")
+ private fun initializeWebMap() {
   if(mapView!=null) return
   try {
    val view=WebView(this);mapView=view;val epoch=++pageEpoch
@@ -150,12 +201,12 @@ class VehicleMapActivity: Activity() {
  }
  private fun setControls() {
   if(!::refreshButton.isInitialized) return
-  refreshButton.isEnabled=!reading && mapView!=null;refreshButton.alpha=if(refreshButton.isEnabled) 1f else .4f
+  refreshButton.isEnabled=!reading && (mapView!=null || nativeMap!=null);refreshButton.alpha=if(refreshButton.isEnabled) 1f else .4f
   val enabled=displayedPoint!=null && loaded && !reading
   for(view in listOf(recenterButton,navigationButton)) {view.isEnabled=enabled;view.alpha=if(enabled) 1f else .4f}
  }
  private fun readLocation() {
-  if(reading || mapView==null || isDestroyed) return
+  if(reading || (mapView==null && nativeMap==null) || isDestroyed) return
   reading=true;val generation=++request;clearPoint();status.text="正在读取车辆上报位置…";setControls()
   VehicleExecution.executor.execute {
    try {
@@ -183,9 +234,41 @@ class VehicleMapActivity: Activity() {
  }
  private fun sameAccount()=VehicleProviders.active(this)==provider && runCatching {WidgetStore.currentAccount(this,provider)==account}.getOrDefault(false)
  private fun display(point: VehicleLocation) {
+  if(nativeMap!=null || aMap!=null) {showNative(point);return}
   if(mapView==null) return
   location=point;displayedPoint=null;pointToken=UUID.randomUUID().toString();deliveredToken=""
   updateStatus();setControls()
+ }
+ private fun showNative(point: VehicleLocation) {
+  val map=aMap ?: return
+  location=point
+  val (lat,lng)=GeoCoord.toGcj02(point)
+  val position=LatLng(lat,lng)
+  runCatching {marker?.remove()}
+  marker=runCatching {
+   map.addMarker(MarkerOptions().position(position).icon(markerIcon()).title(name)
+    .snippet(if(point.reportedAt.isNotBlank()) "上报时间 ${point.reportedAt}" else "车辆最近上报位置").anchor(.5f,.5f).zIndex(10f))
+  }.getOrNull()
+  runCatching {map.animateCamera(CameraUpdateFactory.newLatLngZoom(position,16f))}
+  displayedPoint=if(loaded) point else null
+  updateStatus();setControls()
+ }
+ private fun markerIcon(): BitmapDescriptor {
+  val d=resources.displayMetrics.density
+  val size=(40*d).toInt().coerceAtLeast(24)
+  val bitmap=Bitmap.createBitmap(size,size,Bitmap.Config.ARGB_8888)
+  val canvas=Canvas(bitmap)
+  val paint=Paint(Paint.ANTI_ALIAS_FLAG)
+  paint.color=0xFF173A24.toInt();canvas.drawCircle(size/2f,size/2f,size/2f,paint)
+  paint.style=Paint.Style.STROKE;paint.strokeWidth=2f*d;paint.color=0xFF6FD08C.toInt();canvas.drawCircle(size/2f,size/2f,size/2f-2f*d,paint)
+  runCatching {
+   getDrawable(R.drawable.ic_car)?.mutate()?.let {drawable->
+    drawable.setTint(0xFFA9F0BD.toInt())
+    val s=(24*d).toInt();val left=(size-s)/2
+    drawable.setBounds(left,left,left+s,left+s);drawable.draw(canvas)
+   }
+  }
+  return BitmapDescriptorFactory.fromBitmap(bitmap)
  }
  private fun updateStatus() {
   val point=location ?: return
@@ -194,8 +277,14 @@ class VehicleMapActivity: Activity() {
   if(!loaded) status.text=status.text.toString()+" · 底图加载中"
   else if(displayedPoint==null) status.text=status.text.toString()+" · 正在绘制位置"
  }
- private fun recenter() {if(displayedPoint!=null) mapView?.evaluateJavascript("window.cheryMap && window.cheryMap.recenter()",null)}
- private fun clearPoint() {pointToken="";deliveredToken="";location=null;displayedPoint=null;mapView?.let {runCatching {it.evaluateJavascript("window.cheryMap && window.cheryMap.clear()",null)}};setControls()}
+ private fun recenter() {
+  val point=displayedPoint ?: return
+  if(nativeMap!=null || aMap!=null) {
+   val (lat,lng)=GeoCoord.toGcj02(point)
+   runCatching {aMap?.animateCamera(CameraUpdateFactory.newLatLng(LatLng(lat,lng)))}
+  } else mapView?.evaluateJavascript("window.cheryMap && window.cheryMap.recenter()",null)
+ }
+ private fun clearPoint() {pointToken="";deliveredToken="";location=null;displayedPoint=null;runCatching {marker?.remove()};marker=null;mapView?.let {runCatching {it.evaluateJavascript("window.cheryMap && window.cheryMap.clear()",null)}};setControls()}
  private fun showFailure(title: String,message: String) {
   ++request;reading=false;clearPoint();disposeMap();failure.removeAllViews();failureScroll.visibility=View.VISIBLE
   ui.label(failure,title,19f,ui.white,true);ui.space(failure,10);ui.label(failure,message,14f,ui.secondary);ui.space(failure,18)
@@ -210,10 +299,12 @@ class VehicleMapActivity: Activity() {
   if(location?.system==VehicleCoordinateSystem.UNKNOWN) AlertDialog.Builder(this).setTitle("导航位置可能有偏移").setMessage("车辆未注明坐标类型，地图使用原始上报坐标。请核实车辆位置后再导航。").setNegativeButton("取消",null).setPositiveButton("继续导航") {_,_->open()}.show() else open()
  }
  private fun privacySettings(): AlertDialog {
-  val dialog=AlertDialog.Builder(this).setTitle("高德地图服务").setMessage("仅在此页面加载地图。车辆坐标用于地图显示，不申请手机定位权限。可查看隐私政策或撤回地图服务同意。")
+  val key=consentKey()
+  val provider=if(nativeAvailable()) "高德地图 SDK（原生矢量地图）" else "高德地图底图"
+  val dialog=AlertDialog.Builder(this).setTitle("高德地图服务").setMessage("仅在此页面加载$provider。车辆坐标用于地图显示，不申请手机定位权限。可查看隐私政策或撤回地图服务同意。")
    .setNegativeButton("关闭",null).setNeutralButton("隐私政策") {_,_->openPrivacy()}
-  if(privacy.getBoolean("amap_web_v1",false)) dialog.setPositiveButton("撤回同意") {_,_->
-   if(privacy.edit().remove("amap_web_v1").commit()) {
+  if(privacy.getBoolean(key,false)) dialog.setPositiveButton("撤回同意") {_,_->
+   if(privacy.edit().remove(key).commit()) {
     ++request;reading=false;clearPoint();disposeMap();prepareMap()
    } else status.text="设置保存失败，请重试"
   }
@@ -229,9 +320,18 @@ class VehicleMapActivity: Activity() {
    runCatching {it.clearHistory();it.clearCache(true)}
    runCatching {it.removeAllViews();it.destroy()}
   }
+  disposeNativeMap()
   runCatching {WebStorage.getInstance().deleteAllData()}
  }
- override fun onResume() {super.onResume();resumed=true;mapView?.onResume();handler.removeCallbacks(poll);if(mapView!=null) handler.post(poll);if(!preview && account!=null && !sameAccount()) {showFailure("账号已变化","请返回车库重新打开位置。")}}
- override fun onPause() {resumed=false;handler.removeCallbacks(poll);mapView?.onPause();super.onPause()}
+ private fun disposeNativeMap() {
+  val view=nativeMap;nativeMap=null;aMap=null;marker=null;nativeLoaded=false
+  view?.let {
+   runCatching {mapHost.removeView(it)}
+   runCatching {it.onPause()}
+   runCatching {it.onDestroy()}
+  }
+ }
+ override fun onResume() {super.onResume();resumed=true;mapView?.onResume();nativeMap?.onResume();handler.removeCallbacks(poll);if(mapView!=null) handler.post(poll);if(!preview && account!=null && !sameAccount()) {showFailure("账号已变化","请返回车库重新打开位置。")}}
+ override fun onPause() {resumed=false;handler.removeCallbacks(poll);mapView?.onPause();nativeMap?.onPause();super.onPause()}
  override fun onDestroy() {++request;handler.removeCallbacksAndMessages(null);disposeMap();super.onDestroy()}
 }

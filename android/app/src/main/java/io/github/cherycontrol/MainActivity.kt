@@ -69,7 +69,36 @@ class MainActivity: Activity() {
     private var overlay: Dialog?=null
     private var refreshQueued=false
     private var refreshing=false
+    private var chargePolling=false
     private var lastRefreshAt=0L
+    private val CHARGE_POLL_MS=15_000L
+    private val chargeRefresh=object: Runnable {
+        override fun run() {
+            if(isDestroyed || isFinishing || !foreground || !loggedIn || preview || studioTab!="home" || overlay?.isShowing==true || homeCanvas?.editing==true) return
+            if(snapshot.optString("chargeStatus").trim()!="1") return
+            if(busy || refreshing || chargePolling || !supported()) {handler.postDelayed(this,4_000L);return}
+            val vin=selected?.optString("vin") ?: return
+            val gateway=service
+            chargePolling=true
+            VehicleExecution.execute({
+                try {
+                    val fresh=gateway.state(vin)
+                    if(selected?.optString("vin")==vin && service===gateway) acceptSnapshot(vin,fresh)
+                } catch(_: Exception) { /* 静默轮询：失败保留当前显示，下一轮再试 */ }
+            },{
+                runOnUiThread {
+                    chargePolling=false
+                    if(!isDestroyed && !isFinishing && selected?.optString("vin")==vin) render()
+                }
+            })
+        }
+    }
+    private fun scheduleChargeRefresh() {
+        handler.removeCallbacks(chargeRefresh)
+        if(preview || !foreground || !loggedIn || studioTab!="home" || busy || overlay?.isShowing==true || homeCanvas?.editing==true) return
+        if(snapshot.optString("chargeStatus").trim()!="1") return
+        handler.postDelayed(chargeRefresh,CHARGE_POLL_MS)
+    }
     private var guideOpening=false
     private var homeFileScope: String?=null
     private var homeFileExport: String?=null
@@ -166,11 +195,12 @@ class MainActivity: Activity() {
         val stamp=AppTheme.hex(this)+getSharedPreferences("appearance",MODE_PRIVATE).all.toString()
         if(appearanceStamp!=stamp) {appearanceStamp=stamp;if(::scroll.isInitialized) render()}
         if(ready && loggedIn && !initialSync && overlay?.isShowing!=true) requestRefresh()
+        scheduleChargeRefresh()
         maybeShowControlGuide()
         maybeShowWhatsNew()
         syncUpdateBanner()
     }
-    override fun onPause() {homeKey.pause();foreground=false;interactionGeneration++;super.onPause()}
+    override fun onPause() {handler.removeCallbacks(chargeRefresh);homeKey.pause();foreground=false;interactionGeneration++;super.onPause()}
     private fun pending(): CommandTicket?=if(ready && !preview && ::service.isInitialized) service.pending else null
     private fun supported()=selected?.optString("platform") in listOf("0","1","2","zhiyun","qq")
     private fun canControl()=homeCanvas?.editing!=true && ready && !busy && !needsVehicleList && supported() && pending()==null
@@ -364,6 +394,7 @@ class MainActivity: Activity() {
             ui.space(root,18)
             noticeView(root)
         } else if(loggedIn) when(studioTab) {"vehicle"->studioVehicle();"profile"->profileContent(root,null);else->dashboard()} else loginPage()
+        scheduleChargeRefresh()
         scroll.post {scroll.scrollTo(0,y);maybeShowControlGuide();maybeShowWhatsNew()}
     }
     private fun maybeShowControlGuide() {
@@ -1035,31 +1066,41 @@ class MainActivity: Activity() {
             val slots=topLayout.slots
             val perRow=when { slots.size<=4 -> slots.size; slots.size<=6 -> 3; else -> 4 }
             val valueSize=if(perRow<=3) 17f else 15f
+            val chargingNow=snapshot.optString("chargeStatus").trim()=="1"
             slots.chunked(perRow).forEachIndexed { rowIdx, rowSlots ->
                 if(rowIdx>0) { ui.space(telemetry,10); ui.line(telemetry); ui.space(telemetry,10) }
                 val row=ui.row().apply {gravity=Gravity.CENTER_VERTICAL}
                 rowSlots.forEachIndexed { idx, slot ->
                     if(idx>0) row.addView(View(this).apply {setBackgroundColor(ui.border)},LinearLayout.LayoutParams(ui.dp(1),ui.dp(28)))
                     val resolved=HomeTopLayoutStore.resolve(slot,car,snapshot,ui)
+                    val batterySlot=slot.fieldKey=="battery" || (slot.fieldKey=="auto_energy" && VehiclePresentation.electric(car))
+                    val charging=batterySlot && chargingNow
+                    val dotColor=resolved.statusDotColor ?: if(charging) ui.mint else null
+                    val valueColor=if(charging) ui.mint else resolved.valueColor
                     val col=ui.column().apply {gravity=Gravity.CENTER_HORIZONTAL;setPadding(ui.dp(4),0,ui.dp(4),0)}
-                    if(resolved.statusDotColor!=null) {
+                    if(dotColor!=null) {
                         val top=ui.row().apply {gravity=Gravity.CENTER}
-                        top.addView(View(this).apply {background=ui.shape(resolved.statusDotColor,99)},LinearLayout.LayoutParams(ui.dp(6),ui.dp(6)));ui.gap(top,4)
-                        ui.label(top,resolved.value,valueSize-0.5f,resolved.valueColor,true).apply {maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END;setAutoSizeTextTypeUniformWithConfiguration(10,15,1,android.util.TypedValue.COMPLEX_UNIT_SP)}
+                        top.addView(View(this).apply {background=ui.shape(dotColor,99)},LinearLayout.LayoutParams(ui.dp(6),ui.dp(6)));ui.gap(top,4)
+                        ui.label(top,resolved.value,valueSize-0.5f,valueColor,true).apply {maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END;setAutoSizeTextTypeUniformWithConfiguration(10,15,1,android.util.TypedValue.COMPLEX_UNIT_SP)}
                         col.addView(top)
                     } else {
-                        col.addView(ui.text(resolved.value,valueSize,resolved.valueColor,true).apply {gravity=Gravity.CENTER;maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END;setAutoSizeTextTypeUniformWithConfiguration(10,16,1,android.util.TypedValue.COMPLEX_UNIT_SP)},LinearLayout.LayoutParams(-1,-2))
+                        col.addView(ui.text(resolved.value,valueSize,valueColor,true).apply {gravity=Gravity.CENTER;maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END;setAutoSizeTextTypeUniformWithConfiguration(10,16,1,android.util.TypedValue.COMPLEX_UNIT_SP)},LinearLayout.LayoutParams(-1,-2))
                     }
                     resolved.progressPercent?.let { pct ->
                         ui.space(col,4)
-                        val barTrack=ui.row().apply {background=ui.shape(ui.border,99);clipToOutline=true}
-                        val fillWeight=pct.toFloat().coerceAtLeast(if(pct>0.0) 6f else 0f)
-                        if(fillWeight>0f) barTrack.addView(View(this).apply {background=ui.shape(if(pct>20.0) ui.ready else ui.orange,99)},LinearLayout.LayoutParams(0,ui.dp(3),fillWeight))
-                        if(fillWeight<100f) barTrack.addView(View(this),LinearLayout.LayoutParams(0,ui.dp(3),(100f-fillWeight).coerceAtLeast(0.1f)))
-                        col.addView(barTrack,LinearLayout.LayoutParams(-1,ui.dp(3)).apply {leftMargin=ui.dp(10);rightMargin=ui.dp(10)})
+                        if(batterySlot) {
+                            col.addView(ChargeBarView(this,pct.toFloat(),charging,if(pct>20.0) ui.ready else ui.orange,ui.border).apply {contentDescription=if(charging) "动力电池充电中 ${resolved.value}%" else "动力电池电量 ${resolved.value}%"},LinearLayout.LayoutParams(-1,ui.dp(if(charging) 8 else 3)).apply {leftMargin=ui.dp(10);rightMargin=ui.dp(10)})
+                        } else {
+                            val barTrack=ui.row().apply {background=ui.shape(ui.border,99);clipToOutline=true}
+                            val fillWeight=pct.toFloat().coerceAtLeast(if(pct>0.0) 6f else 0f)
+                            if(fillWeight>0f) barTrack.addView(View(this).apply {background=ui.shape(if(pct>20.0) ui.ready else ui.orange,99)},LinearLayout.LayoutParams(0,ui.dp(3),fillWeight))
+                            if(fillWeight<100f) barTrack.addView(View(this),LinearLayout.LayoutParams(0,ui.dp(3),(100f-fillWeight).coerceAtLeast(0.1f)))
+                            col.addView(barTrack,LinearLayout.LayoutParams(-1,ui.dp(3)).apply {leftMargin=ui.dp(10);rightMargin=ui.dp(10)})
+                        }
                     }
                     ui.space(col,4)
-                    col.addView(ui.text(resolved.bottomLabel,10.5f,ui.secondary).apply {gravity=Gravity.CENTER;maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END},LinearLayout.LayoutParams(-1,-2))
+                    val label=if(charging) "充电中 · "+resolved.bottomLabel.replace(" ","") else resolved.bottomLabel
+                    col.addView(ui.text(label,10.5f,if(charging) ui.mint else ui.secondary).apply {gravity=Gravity.CENTER;maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END},LinearLayout.LayoutParams(-1,-2))
                     ui.weighted(row,col)
                 }
                 telemetry.addView(row)
@@ -1541,7 +1582,11 @@ class MainActivity: Activity() {
     }
     private fun hero() {
         val panel=ui.panel(18);panel.background=android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR,intArrayOf(0xFF272E2D.toInt(),0xFF181E1F.toInt())).apply {cornerRadius=ui.dp(18).toFloat()}
-        val status=ui.row();status.addView(ui.pill(when(snapshot.optString("doorLock")) {"0"->"已锁车";"1"->"未锁车";else->"锁车未知"},when(snapshot.optString("doorLock")) {"1"->ui.orange;"0"->ui.mint;else->ui.secondary}));ui.gap(status,8);status.addView(ui.pill(if(provider=="qq") "QQ车况" else if(VehiclePresentation.electric(selected!!)) "纯电驱动" else when(snapshot.optString("engineState")) {"0"->"已熄火";"1"->"运行中";else->"发动机未知"},ui.secondary));panel.addView(status);ui.space(panel,12)
+        val charging=snapshot.optString("chargeStatus").trim()=="1"
+        val plugged=snapshot.optString("chargeStatus").trim()=="2"
+        val status=ui.row();status.addView(ui.pill(when(snapshot.optString("doorLock")) {"0"->"已锁车";"1"->"未锁车";else->"锁车未知"},when(snapshot.optString("doorLock")) {"1"->ui.orange;"0"->ui.mint;else->ui.secondary}));ui.gap(status,8);status.addView(ui.pill(if(provider=="qq") "QQ车况" else if(VehiclePresentation.electric(selected!!)) "纯电驱动" else when(snapshot.optString("engineState")) {"0"->"已熄火";"1"->"运行中";else->"发动机未知"},ui.secondary))
+        if(charging || plugged) {ui.gap(status,8);status.addView(ui.pill(if(charging) "⚡ 充电中" else "已插枪",if(charging) ui.mint else ui.secondary))}
+        panel.addView(status);ui.space(panel,12)
         val closures=VehicleClosures.readings(snapshot,provider!="zhiyun")
         val closure=ui.listRow(VehicleClosures.title(closures),"",R.drawable.ic_info) {closureDetails()}.apply {minimumHeight=ui.dp(48);setPadding(0,ui.dp(10),0,0)}
         if(closures.any {it.state=="open"}) {
@@ -1573,18 +1618,20 @@ class MainActivity: Activity() {
             val metrics=ui.row()
             values.forEach { (value,unit,name) ->
             val metric=ui.column().apply {gravity=Gravity.CENTER}
+            val chargeMetric=charging && name=="电量"
             val combined=android.text.SpannableString("$value $unit").apply {
                 setSpan(android.text.style.RelativeSizeSpan(.5f),value.length+1,length,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                setSpan(android.text.style.ForegroundColorSpan(ui.secondary),value.length+1,length,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                setSpan(android.text.style.ForegroundColorSpan(if(chargeMetric) ui.mint else ui.secondary),value.length+1,length,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
             metric.addView(ui.text("",23f,ui.white,true).apply {text=combined;gravity=Gravity.CENTER;maxLines=1;setAutoSizeTextTypeUniformWithConfiguration(14,23,1,android.util.TypedValue.COMPLEX_UNIT_SP)},LinearLayout.LayoutParams(-1,ui.dp(32)))
-            ui.space(metric,6);ui.label(metric,name,11f,ui.secondary).apply {gravity=Gravity.CENTER};ui.weighted(metrics,metric)
+            ui.space(metric,6);ui.label(metric,if(chargeMetric) "电量 · 充电中" else name,11f,if(chargeMetric) ui.mint else ui.secondary).apply {gravity=Gravity.CENTER};ui.weighted(metrics,metric)
             }
             panel.addView(metrics)
         }
         ui.space(panel,14);ui.line(panel);panel.addView(closure)
         batteryPct.toDoubleOrNull()?.takeIf {it.isFinite() && it in 0.0..100.0}?.let {percent->
-            ui.space(panel,12);panel.addView(ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply {max=100;progress=percent.toInt();progressTintList=ColorStateList.valueOf(if(percent<20) ui.orange else ui.mint);contentDescription="动力电池电量 $percent%"},LinearLayout.LayoutParams(-1,ui.dp(6)))
+            ui.space(panel,12)
+            panel.addView(ChargeBarView(this,percent.toFloat(),charging,if(percent<20) ui.orange else ui.mint).apply {contentDescription=if(charging) "动力电池充电中 $percent%" else "动力电池电量 $percent%"},LinearLayout.LayoutParams(-1,ui.dp(if(charging) 10 else 6)))
         }
         if(electric) {
             val cltc=VehiclePresentation.number(snapshot.opt("electricitymileageCltc"));val wltc=VehiclePresentation.number(snapshot.opt("electricitymileageWltc"))
