@@ -49,7 +49,11 @@ gradlew.bat :jetour-ble:testDebugUnitTest :app:testDebugUnitTest :app:assembleDe
 
 ### 4.1 高德 Key（均为可选）
 
-**车辆位置地图（原生 3D 矢量地图）**：在高德开放平台创建「Android 平台」Key，绑定包名 `com.keytour.carkey` 与本应用签名证书的 SHA-1（当前发布签名证书 SHA-1 为 `1a3a380828e0e6314cc031bca13360a3a8c694b4`，用 `keytool` 或 `apksigner verify --print-certs` 可自行核对）。通过环境变量或 `maps.properties` 注入，**不要**写进仓库：
+**车辆位置地图（原生 3D 矢量地图）与首页地址解析**：在高德开放平台创建「Android 平台」Key，绑定包名 `com.keytour.carkey` 与本应用签名证书的 SHA-1（当前发布签名证书 SHA-1 为 `1a3a380828e0e6314cc031bca13360a3a8c694b4`，用 `keytool` 或 `apksigner verify --print-certs` 可自行核对）。
+
+推荐方式（0.6.19 起）：**直接在 App 内填写**——「我的 → 设置与账号 → 地图与位置 → 高德地图 Key」，面板会显示包名与签名 SHA-1 并可复制，保存后运行时生效（`MapsInitializer.setApiKey` + `ServiceSettings.setApiKey`），无需重新打包；地址解析需另开「首页地址解析」开关。Key 只存在本机，不出现在仓库或日志里。
+
+也可以在构建时注入（保留作备选），通过环境变量或 `maps.properties`，**不要**写进仓库：
 
 ```bash
 export CHERY_AMAP_ANDROID_KEY=你的高德AndroidKey
@@ -61,7 +65,7 @@ export CHERY_AMAP_ANDROID_KEY=你的高德AndroidKey
 amapAndroidKey=你的高德AndroidKey
 ```
 
-配置后构建产物使用高德 3D 矢量地图 SDK（`com.amap.api:3dmap:10.0.600`，Manifest 通过 `@string/amap_android_key` 注入）；未配置时 `amap_android_key` 为空，App 自动回退到免 Key 的高清栅格底图，**无需任何 Key 也能正常看车辆位置**。
+配置后构建产物使用高德 3D 矢量地图 SDK（`com.amap.api:3dmap:10.0.600`，Manifest 通过 `@string/amap_android_key` 注入）与首页地址解析（高德搜索 SDK 9.7.1，`android/app/libs/amap-search-9.7.1-nocore.jar`，已剔除与 3dmap 重复的 2 个核心类，见 `android/app/libs/README-amap-search.md`）；未配置时 `amap_android_key` 为空，App 自动回退到免 Key 的高清栅格底图、首页位置条只显示经纬度，**无需任何 Key 也能正常看车辆位置**。
 
 **行程轨迹地图（Web JS Key，可选）**：只有「行程记录」中的轨迹地图需要你自己的高德 Web JS Key，以及可选的 `_AMapService` 代理地址：
 

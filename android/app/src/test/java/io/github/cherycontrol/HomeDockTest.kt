@@ -7,11 +7,29 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HomeDockTest {
-    @Test fun defaultsAreTheSixLegacyButtonsExpressedAsActions() {
+    @Test fun defaultsAreThreeNonDuplicatePages() {
         val items=HomeDock.defaults()
-        assertEquals(6,items.size)
-        assertEquals(listOf(HomeDock.PAGE_CLIMATE,"basic:VENT","basic:CLOSE",HomeDock.PAGE_TAILGATE,HomeDock.PAGE_SUNROOF,HomeDock.PAGE_LOCATION),items.map {it.action})
-        assertEquals(listOf("空调","车窗通风","关车窗","尾门开关","天窗控制","车辆位置"),items.map {it.title})
+        assertEquals(3,items.size)
+        assertEquals(listOf(HomeDock.PAGE_TAILGATE,HomeDock.PAGE_SUNROOF,HomeDock.PAGE_CONTROLS),items.map {it.action})
+        assertEquals(listOf("尾门","天窗","全部控制"),items.map {it.title})
+    }
+
+    @Test fun legacyDefaultSixMigratesToNewDefaultsButEditedListStays() {
+        val legacy=HomeDock.migrateLegacy("air,vent,close,tailgate,sunroof,location")
+        assertEquals(HomeDock.defaults().map {it.action},legacy.map {it.action})
+        val storedOldDefault=listOf(
+            HomeDockItem(id="preset:"+HomeDock.PAGE_CLIMATE,action=HomeDock.PAGE_CLIMATE,title="空调"),
+            HomeDockItem(id="preset:basic:VENT",action="basic:VENT",title="车窗通风"),
+            HomeDockItem(id="preset:basic:CLOSE",action="basic:CLOSE",title="关车窗"),
+            HomeDockItem(id="preset:"+HomeDock.PAGE_TAILGATE,action=HomeDock.PAGE_TAILGATE,title="尾门开关"),
+            HomeDockItem(id="preset:"+HomeDock.PAGE_SUNROOF,action=HomeDock.PAGE_SUNROOF,title="天窗控制"),
+            HomeDockItem(id="preset:"+HomeDock.PAGE_LOCATION,action=HomeDock.PAGE_LOCATION,title="车辆位置")
+        )
+        assertEquals(HomeDock.defaults().map {it.action},HomeDock.normalize(storedOldDefault).map {it.action})
+        val edited=listOf(HomeDockItem(id="preset:"+HomeDock.PAGE_SUNROOF,action=HomeDock.PAGE_SUNROOF,title="天窗控制"))
+        assertEquals(listOf(HomeDock.PAGE_SUNROOF),HomeDock.normalize(edited).map {it.action})
+        val renamed=storedOldDefault.mapIndexed {i,item->if(i==0) item.copy(title="冷气") else item}
+        assertEquals(6,HomeDock.normalize(renamed).size)
     }
 
     @Test fun legacyCommaListMigratesToEquivalentItems() {

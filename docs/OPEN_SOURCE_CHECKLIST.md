@@ -20,7 +20,7 @@
 
 - [x] **车辆身份**：删除按 VIN 特判的逻辑（`JetourDisplayName` 中不再有固定 VIN）、删除所有真实 VIN；
 - [x] **钥匙材料 / 抓包**：删除 `vck_vectors.json` 及测试中的固定 VIN；`VckProtoTest` 的向量用例缺少文件时自动跳过；
-- [x] **车图素材**：v0.1.0 清理时删除了作者实车照片 `studio_t2.png`；v0.3.0 起按作者要求换回**第一版自用版的捷途山海 T2 车型示意图**（透明底黑车，`res/drawable-nodpi/studio_t2.png`，635,797 B）作为默认车图，并开放使用者自定义本机车辆图片；该示意图仅作兼容车型展示，不含 VIN、车牌或任何个人车辆信息，商标与车型形象归权利人所有（见 `THIRD_PARTY_NOTICES.txt` 第 5 节）；
+- [x] **车图素材**：v0.1.0 清理时删除了作者实车照片 `studio_t2.png`；v0.3.0 起按作者要求换回**第一版自用版的捷途山海 T2 车型示意图**（透明底黑车，作为默认车图），并开放使用者自定义本机车辆图片；0.6.19 起该图裁掉透明留白并转存为 `res/drawable-nodpi/studio_t2.webp`（1,074×518，约 69 KB），`studio_suv.webp` / `studio_suv_light.webp` 同理；该示意图仅作兼容车型展示，不含 VIN、车牌或任何个人车辆信息，商标与车型形象归权利人所有（见 `THIRD_PARTY_NOTICES.txt` 第 5 节）；
 - [x] **本机配置**：删除 `android/local.properties`、`gradle.properties` 中的本机 JDK 与代理配置、`android/.gradle`、`android/.kotlin`、所有 `build/` 目录；
 - [x] **示例地址与文案**：内网地址示例改为 `http://你的后端地址:8899`；删除「自研 / 山海车控」等个人版本字样；
 - [x] **上游作者个人信息**：删除赞助页、收款人姓名、抖音主页、QQ 群、作者实测库页面与相关单测（`AuthorSupport` / `AuthorSponsorActivity` / `SupporterBoardActivity` / `SupporterFeed` / `SponsorImageProvider` / `VehicleReportsActivity`）；

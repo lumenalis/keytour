@@ -2,6 +2,29 @@
 
 本项目遵循语义化版本。日期为发布或提交日期。
 
+## [0.6.19] - 2026-12-31
+
+### 新增
+- **App 内自填高德 Key（选填，不内置任何 Key）**：新增 `AmapKey`（本机 SharedPreferences `amap_key/android`，不内置、不上传、不写日志）与 `MapKeyUi` 面板，入口「我的 → 设置与账号 → 地图与位置 → 高德地图 Key」。面板展示当前包名与签名证书 SHA-1（`AmapKey.signingSha1`，API<28 回退 `GET_SIGNATURES`）并可一键复制；保存后立即运行时注入 `MapsInitializer.setApiKey()`（3dmap）与 `ServiceSettings.setApiKey()`（search），无需重新打包；非法格式拒绝保存；「验证 Key」用示例坐标做一次逆地理编码（1001/1002/1008/1009 判为 Key 可能无效）；「恢复免 Key 地图」清空并回退栅格底图。`VehicleMapActivity` 的原生路径改为 `AmapKey.current()` + `AmapKey.consentMapSdk()`，超时/Key 失效提示追加「Key 可能无效 · 去填写 Key」「恢复免 Key 地图」快捷出口；构建期注入（`CHERY_AMAP_ANDROID_KEY` / `maps.properties`）保留兼容。
+- **首页位置条 + 地址解析**：`HomeLocation` / `HomeLocationStore`（`home_location` 本机缓存：经纬度、坐标系、上报时间、地址、`addressAt`、`fetchedAt`）与 `GeocodeKeyException`。首页 `studioHome()` 车图下方原「更新于」一行替换为可点击位置条：有地址显示地址，只有经纬度显示「已定位 · 31.2304, 121.4737」（GCJ-02），无缓存显示「点击查看车辆位置」，右侧相对时间，点击进入车辆位置页。`MainActivity.requestHomeLocation()`：位置超过 10 分钟经 `VehicleExecution.execute` 调 `gateway.mapLocation(vin)`（失败 5 分钟内不重试）；地址仅在用户已填 Key 且开启「首页地址解析」（`map_privacy/geocode_v1`）时经独立后台线程调 `HomeLocationStore.reverseGeocode()`（高德搜索 SDK `com.amap.api:search:9.7.1` 的 `GeocodeSearch.getFromLocation`），失败 10 分钟冷却，不透传第三方地址服务。
+- **依赖**：新增高德搜索 SDK 9.7.1（逆地理编码）。因其与 `3dmap:10.0.600` 有 2 个重名核心类（`AMapUtilCoreApi`、`NetProxy`，`javap` 比对签名完全一致）会导致 `checkReleaseDuplicateClasses` 失败，改为本地 `android/app/libs/amap-search-9.7.1-nocore.jar`（剔除这 2 个类，运行时使用 3dmap 自带同名类），来源与复现步骤见 `android/app/libs/README-amap-search.md`。
+
+### 改进（首页一屏与体积）
+- **ABI 裁剪**：`defaultConfig.ndk.abiFilters` 仅保留 `arm64-v8a`，移除 `armeabi-v7a` 的 `libAMapSDK_MAP_v10_0_600.so`（约 6.4 MB）。
+- **车图瘦身**：`studio_t2` / `studio_suv` / `studio_suv_light` 按 alpha 内容框裁掉透明留白（四周留 8px，只裁透明像素不裁车身）并转 WebP（`studio_t2.webp` 1,074×518 ≈ 69 KB；三图合计约 2.1 MB → 约 0.25 MB）；`StudioCarView` 默认胎压标签锚点按新图重新对位（前左/前右/后左/后右轮）。
+- **首页布局**：车图区 `StudioCarView` 改为 `LayoutParams(-1, 0, 1f)` + `minimumHeight = 150dp` 占满剩余高度并居中，不再使用 `screenHeightDp - 590`；快捷坞 `HomeDock.defaults()` 改为 3 项不重复入口（尾门 / 天窗 / 全部控制），`HomeDock.normalize()` 自动迁移仍是旧默认 6 项的已保存数据、手动改过的保留；磁贴一行 3 格（> 6 个才 4 列紧凑）；删去常驻「自定义下方按钮」行，改为长按非高危磁贴或坞区进入 `openHomeDockEditor()`；底部提示仅在蓝牙会话就绪时显示；更新横幅压成单行（版本 + 大小 + 更新药丸）；充电高亮色统一为 `ui.ready`（深色 `#34D399` / 浅色 `#17A866`，含 `hero()` 电量项与进度条）。
+- 版本 `0.6.18` → `0.6.19`（versionCode `1000026` → `1000027`）；APK 29.79 MB → 约 22.0 MB。
+
+### 修复（桌面小组件）
+- **主区被隐藏**：`WidgetDesign.dense()` / `w1Hero()` 抽出：W1 状态总览卡只在按钮数 > 6 时收起「电量 + 车图」，不再套用旧版 `plan().showHero` 的高度阈值（此前 4 键 4×3 在高度 < 约 227dp 时整块隐藏主区）；自定义组件仍沿用旧阈值。
+- **背景位图过大**：W1 背景由 `WidgetArtwork.card()` 位图（0.7–0.9 MB）改为 XML 渐变 `widget_background.xml`（`setImageViewResource`），传输量降约 80%。
+- **车图与首页不同源**：W1 主区车图改为与首页一致——开启 360° 车模且无自定义照片时取 `assets/car360/<Car360.color>/<DEFAULT_INDEX+1>.webp`（`WidgetArtwork.vehicleBitmapFromAssets`），否则默认 `studio_t2`（捷途）/`studio_suv`；自定义 PNG 贴纸码仍优先；去掉对旧贴纸值 `suv` 的依赖；2×2 不放车图（保留「充电中」标记与电量进度条）。
+
+### 测试
+- 新增 `HomeLocationTest`（5 项：位置文案回退、相对时间、10 分钟刷新判定、JSON 往返、Key 格式）与 `WidgetDesignTest.w1StatusCardKeepsHeroForFourButtonsEvenWhenPlanSaysHeightIsTight`；更新 `HomeDockTest`（新默认 3 项 + 旧默认迁移 / 手动修改保留）。
+- `app` 单测 290 项、`jetour-ble` 47 项（6 项跳过）全部通过；`assembleRelease` 产物仅 `lib/arm64-v8a`，签名证书不变（SHA-1 `1a3a3808…694b4`）。
+- 说明：本版本的小组件渲染、原生 3D 地图与 Key 验证未在真机/模拟器截图验证（构建环境无可用设备），以编译与单测为准。
+
 ## [0.6.18] - 2026-12-29
 
 ### 修复（桌面小组件无法加载 / 添加后显示加载失败）

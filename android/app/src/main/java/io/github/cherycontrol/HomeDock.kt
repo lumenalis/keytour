@@ -54,23 +54,46 @@ object HomeDock {
         "location" to (PAGE_LOCATION to "车辆位置")
     )
 
-    fun defaults(): List<HomeDockItem> = legacy.values.map {HomeDockItem(id="preset:"+it.first,action=it.first,title=it.second)}
+    /** 0.6.19 起默认快捷坞只保留与三个主操作不重复的入口（尾门 / 天窗 / 全部控制）。 */
+    fun defaults(): List<HomeDockItem> = listOf(
+        HomeDockItem(id="preset:"+PAGE_TAILGATE,action=PAGE_TAILGATE,title="尾门"),
+        HomeDockItem(id="preset:"+PAGE_SUNROOF,action=PAGE_SUNROOF,title="天窗"),
+        HomeDockItem(id="preset:"+PAGE_CONTROLS,action=PAGE_CONTROLS,title="全部控制")
+    )
+
+    /** 0.6.18 及以前的默认 6 项；仍然是这套默认值的安装自动迁移到 [defaults]，手动改过的保留。 */
+    private fun legacyDefaults(): List<HomeDockItem> = legacy.values.map {HomeDockItem(id="preset:"+it.first,action=it.first,title=it.second)}
+
+    private fun isLegacyDefault(items: List<HomeDockItem>): Boolean =
+        items.map {it.action to it.title}==legacyDefaults().map {it.action to it.title}
 
     /** 旧版逗号串 → 动作按钮；未知 id 丢弃，重复项只留一个。 */
     fun migrateLegacy(raw: String?): List<HomeDockItem> {
         if(raw==null) return defaults()
-        return raw.split(',').map {it.trim()}.mapNotNull {legacy[it]}.distinctBy {it.first}.take(MAX).map {HomeDockItem(id="preset:"+it.first,action=it.first,title=it.second)}
+        val items=raw.split(',').map {it.trim()}.mapNotNull {legacy[it]}.distinctBy {it.first}.take(MAX).map {HomeDockItem(id="preset:"+it.first,action=it.first,title=it.second)}
+        return if(isLegacyDefault(items)) defaults() else items
     }
 
     fun sanitize(items: List<HomeDockItem>): List<HomeDockItem> =
         items.filter {it.action.isNotBlank() && it.title.isNotBlank()}.distinctBy {it.key()}.take(MAX)
+
+    /** 已保存的按钮列表：仍然是旧版 6 项默认值时迁移为新默认；用户手动改过的原样保留。 */
+    fun normalize(items: List<HomeDockItem>): List<HomeDockItem> {
+        val clean=sanitize(items)
+        return if(isLegacyDefault(clean)) defaults() else clean
+    }
 
     fun load(c: Context): List<HomeDockItem> {
         val p=c.getSharedPreferences(PREFS,Context.MODE_PRIVATE)
         val raw=p.getString(KEY,null)
         if(raw!=null) {
             val parsed=runCatching {val a=JSONArray(raw);(0 until a.length()).mapNotNull {a.optJSONObject(it)?.let(HomeDockItem::parse)}}.getOrNull()
-            if(parsed!=null) return sanitize(parsed)
+            if(parsed!=null) {
+                val clean=sanitize(parsed)
+                val normalized=normalize(clean)
+                if(normalized!==clean) save(c,normalized)
+                return normalized
+            }
         }
         return sanitize(migrateLegacy(if(p.contains(LEGACY_KEY)) p.getString(LEGACY_KEY,"") else null))
     }
