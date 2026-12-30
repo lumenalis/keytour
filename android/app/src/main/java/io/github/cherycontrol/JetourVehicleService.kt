@@ -26,13 +26,7 @@ class JetourVehicleService(private val context:Context):VehicleGateway {
   return if(row.optString("_jetourPlatform")=="0") raw.put("_healthProtocol","ntsp") else JetourTelemetry.normalize(raw).put("_healthProtocol","stsp")
  }
  /** 车辆位置：STSP 上报的经纬度为车机 GPS 原始坐标（WGS84），附带车辆上报时间。 */
- override fun mapLocation(vin:String):VehicleLocation {
-  val s=state(vin)
-  val p=VehicleLocation.parse(s,vin)
-  val ms=listOf("acquisitionTime","uploadTime").firstNotNullOfOrNull {k->s.optString(k).trim().toLongOrNull()?.let {if(it>1_000_000_000_000L) it else if(it>1_000_000_000L) it*1000 else null}}
-  val at=ms?.let {java.text.SimpleDateFormat("yyyy-MM-dd HH:mm",java.util.Locale.CHINA).format(java.util.Date(it))} ?: p.reportedAt
-  return p.copy(system=VehicleCoordinateSystem.WGS84,reportedAt=at)
- }
+ override fun mapLocation(vin:String):VehicleLocation = jetourLocation(state(vin),vin)
  override fun location(vin:String):Pair<Double,Double> {val s=state(vin);return s.getDouble("lat") to s.getDouble("lon")}
  @Synchronized override fun pullOfflineKeyMaterial(vin:String):JSONObject {
   if(client==null) restore()
@@ -125,6 +119,8 @@ class JetourVehicleService(private val context:Context):VehicleGateway {
  override fun dismissPending(expected:CommandTicket) {check(pending==expected);clear()}
  override fun logout() {store.write("jetour.session",null);session=null;client=null;cars=emptyList()}
  companion object {
+  /** 从已取得的车况状态解析位置（与 mapLocation 同源，不额外发网络请求）；无有效坐标或与车辆不匹配时返回 null。 */
+  fun locationFromState(s:JSONObject,vin:String):VehicleLocation?=runCatching {jetourLocation(s,vin)}.getOrNull()
   private fun tag(phone:String)=Hashing.sha256Hex((phone+"|jetour").toByteArray())
   fun storedAccount(store:CredentialStore):String? {
    val saved=store.read("jetour.session")?.let(::JSONObject) ?: return null
@@ -132,4 +128,12 @@ class JetourVehicleService(private val context:Context):VehicleGateway {
    return saved.optString("local_phone").takeIf {it.isNotBlank()}?.let(::tag)
   }
   @Volatile private var instance:JetourVehicleService?=null;@Synchronized fun shared(c:Context)=instance ?: JetourVehicleService(c.applicationContext).also {instance=it}}
+}
+
+/** 捷途车况状态中的位置解析：STSP 经纬度为车机 GPS 原始坐标（WGS84），上报时间取 acquisitionTime/uploadTime。 */
+private fun jetourLocation(s:JSONObject,vin:String):VehicleLocation {
+ val p=VehicleLocation.parse(s,vin)
+ val ms=listOf("acquisitionTime","uploadTime").firstNotNullOfOrNull {k->s.optString(k).trim().toLongOrNull()?.let {if(it>1_000_000_000_000L) it else if(it>1_000_000_000L) it*1000 else null}}
+ val at=ms?.let {java.text.SimpleDateFormat("yyyy-MM-dd HH:mm",java.util.Locale.CHINA).format(java.util.Date(it))} ?: p.reportedAt
+ return p.copy(system=VehicleCoordinateSystem.WGS84,reportedAt=at)
 }

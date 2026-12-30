@@ -2,6 +2,20 @@
 
 本项目遵循语义化版本。日期为发布或提交日期。
 
+## [0.6.20] - 2026-12-31
+
+> 0.6.19 因首页启动即闪退已紧急撤回；0.6.20 在 0.6.19 全部改动的基础上修复崩溃，可直接覆盖安装。
+
+### 修复
+- **首页渲染必然崩溃（IllegalStateException: The specified child already has a parent）**：`MainActivity.addCarStage()` 的位置条文本与 `updateBanner()` 的横幅标题先用 `ui.label(parent, …)`（内部已 `parent.addView`）创建，随后又交给 `ui.weighted(parent, child)`（内部再次 `addView`），同一视图被加入父容器两次导致主线程抛异常、进程退出。两处改为 `ui.text(…)` 后再 `ui.weighted(…)`；并全仓扫描确认不存在其他「`ui.label` 返回值再被 `addView`/`weighted`」的写法。
+- **首页位置读取占用车控队列**：`requestHomeLocation()` 优先复用当前车况快照里的经纬度（`JetourVehicleService.locationFromState()`，与 `mapLocation()` 同一套解析与上报时间换算），不再每次进首页都经 `VehicleExecution` 额外发一次 `state()` 网络请求、阻塞车控/刷新；仅当快照没有有效坐标时才回退到原队列查询路径。`JetourVehicleService.mapLocation()` 抽取为文件级 `jetourLocation()` 共用。
+- **`HomeDock.load()` 每次渲染都重写 prefs**：`normalize()` 每次都会生成新列表，原 `normalized !== clean` 恒为真；改为按序列化内容比较，只在迁移或清洗真的改变了内容时才写回。
+
+### 测试
+- 新增 `HomeLocationTest.jetourLocationFromStateReadsSnapshotWithoutNetworkAndRejectsInvalid`（有效快照解析为 WGS84 + 上报时间、零坐标/缺坐标/车辆不匹配/空对象返回 null）。
+- `app` 单测 291 项、`jetour-ble` 47 项（6 项跳过）全部通过；`assembleRelease` 仅 `lib/arm64-v8a`，签名证书不变（SHA-1 `1a3a3808…694b4`）。
+- 说明：构建环境仍无真机/模拟器，崩溃根因由代码与 APK 静态比对定位；建议安装后先确认首页能正常打开、位置条显示正常、填写 Key 后车辆位置页可用。
+
 ## [0.6.19] - 2026-12-31
 
 ### 新增

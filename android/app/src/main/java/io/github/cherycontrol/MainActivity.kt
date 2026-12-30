@@ -1129,7 +1129,8 @@ class MainActivity: Activity() {
                 contentDescription="车辆位置："+HomeLocationStore.displayText(loc)+"，点击查看地图"
             }
             locRow.addView(ui.icon(R.drawable.ic_location,15,ui.mint));ui.gap(locRow,7)
-            val locText=ui.label(locRow,HomeLocationStore.displayText(loc),12.5f,if(loc!=null) ui.white else ui.secondary,true).apply {
+            // ui.text 不挂载父容器；不能先用 ui.label（内部已 addView）再 ui.weighted（会再次 addView，抛 IllegalStateException）。
+            val locText=ui.text(HomeLocationStore.displayText(loc),12.5f,if(loc!=null) ui.white else ui.secondary,true).apply {
                 maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END
             }
             ui.weighted(locRow,locText)
@@ -1990,6 +1991,14 @@ class MainActivity: Activity() {
         if(HomeLocationStore.needsFetch(cached,now)) {
             if(homeLocInFlight || (homeLocAttemptVin==vin && now-homeLocAttemptAt<HOME_LOC_RETRY_MS)) return
             homeLocInFlight=true;homeLocAttemptVin=vin;homeLocAttemptAt=now
+            // 优先复用刚取到的车况快照里的经纬度，不再额外占用车控队列发一次网络请求。
+            val local=if(provider=="jetour" && snapshot.length()>0) JetourVehicleService.locationFromState(snapshot,vin) else null
+            if(local!=null) {
+                HomeLocationStore.save(applicationContext,vin,HomeLocation(local.latitude,local.longitude,local.system,local.reportedAt,fetchedAt=now))
+                homeLocInFlight=false
+                scroll.post { if(!isDestroyed && !isFinishing && studioTab=="home" && selected?.optString("vin")==vin) render() }
+                return
+            }
             VehicleExecution.execute({
                 runCatching {
                     val point=gateway.mapLocation(vin)
@@ -2031,7 +2040,8 @@ class MainActivity: Activity() {
         val card=ui.panel(10,ui.accentSurface,16).apply {tag="update-banner"}
         val row=ui.row().apply {gravity=Gravity.CENTER_VERTICAL}
         row.addView(ui.icon(R.drawable.ic_download,18,ui.mint));ui.gap(row,10)
-        val title=ui.label(row,"发现新版本 ${offer.versionName} · ${"%.2f".format(offer.size/1048576.0)} MB",13f,ui.white,true).apply {maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END}
+        // ui.text 不挂载父容器，交给 ui.weighted 以 weight=1 添加；用 ui.label 会重复 addView。
+        val title=ui.text("发现新版本 ${offer.versionName} · ${"%.2f".format(offer.size/1048576.0)} MB",13f,ui.white,true).apply {maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END}
         ui.weighted(row,title);ui.gap(row,8)
         row.addView(ui.pill("更新",ui.mint))
         card.addView(row)

@@ -91,7 +91,8 @@ object HomeDock {
             if(parsed!=null) {
                 val clean=sanitize(parsed)
                 val normalized=normalize(clean)
-                if(normalized!==clean) save(c,normalized)
+                // normalize 每次都会生成新列表，只能比较内容是否真的变化，避免每次渲染首页都重写 prefs。
+                if(normalized.map {it.json().toString()}!=clean.map {it.json().toString()}) save(c,normalized)
                 return normalized
             }
         }

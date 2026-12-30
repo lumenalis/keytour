@@ -1,7 +1,9 @@
 package io.github.cherycontrol
 
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -39,6 +41,21 @@ class HomeLocationTest {
         assertEquals(loc,HomeLocation.parse(loc.json().toString()))
         assertNull(HomeLocation.parse(null))
         assertNull(HomeLocation.parse("not-json"))
+    }
+
+    @Test fun jetourLocationFromStateReadsSnapshotWithoutNetworkAndRejectsInvalid() {
+        val vin="LVTDEMA1234567890"
+        val state=JSONObject().put("vin",vin).put("lat",31.25).put("lon",121.47).put("acquisitionTime",1_700_000_000_000L)
+        val point=JetourVehicleService.locationFromState(state,vin)
+        assertNotNull(point)
+        assertEquals(VehicleCoordinateSystem.WGS84,point!!.system)
+        assertEquals(31.25,point.latitude,0.0)
+        assertEquals(121.47,point.longitude,0.0)
+        assertTrue(point.reportedAt.matches(Regex("\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}")))
+        assertNull(JetourVehicleService.locationFromState(state.put("lat",0).put("lon",0),vin))
+        assertNull(JetourVehicleService.locationFromState(JSONObject().put("vin",vin).put("lat",31.25),vin))
+        assertNull(JetourVehicleService.locationFromState(JSONObject().put("lat",31.25).put("lon",121.47).put("vin","LVTDEMA0000000000"),vin))
+        assertNull(JetourVehicleService.locationFromState(JSONObject(),vin))
     }
 
     @Test fun amapKeyFormatAcceptsPlatformKeyCharactersOnly() {
