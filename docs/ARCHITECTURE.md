@@ -214,33 +214,24 @@ RSSI 采样：连接就绪后每 100ms 读一次 RSSI，维护 20 点窗口取**
 
 ## 8. 地图
 
-- 车辆位置有两条渲染路径，由当前生效的高德 Key（`AmapKey.current(context)`：用户自填优先，其次构建期注入的 `amap_android_key`）是否为空决定：
-  - **高德原生 3D 矢量地图**（有 Key 时）：`com.amap.api:3dmap:10.0.600`，`VehicleMapActivity.initializeNativeMap()` 先调 `AmapKey.consentMapSdk()`（运行时 `MapsInitializer.setApiKey` + 隐私同意），再创建 `MapView`/`AMap`，首次进入按隐私流程调用 `MapsInitializer.updatePrivacyShow/updatePrivacyAgree`（同意记录键 `amap_sdk_v1`）；`showNative()` 用 `Marker` + `animateCamera` 显示与移动车标，惰性失败时 `disposeNativeMap()` 并自动回退栅格路径；超时/Key 失效时提供「去填写 Key」(`MapKeyUi.show`) 与「恢复免 Key 地图」(`AmapKey.clear`)。
-  - **免 Key 高清栅格底图**（无 Key 或原生初始化失败）：`assets/map/index.html`，512px 高清无注记底图（`style=8&scl=2`）叠加透明注记层（`style=8&scl=1&ltype=4`），默认缩放 16。
+- 车辆位置有两条渲染路径，由构建时注入的 `amap_android_key`（`@string/amap_android_key`）是否为空决定：
+  - **高德原生 3D 矢量地图**（配置 Key 时）：`com.amap.api:3dmap:10.0.600`，`VehicleMapActivity.initializeNativeMap()` 创建 `MapView`/`AMap`，首次进入按隐私流程调用 `MapsInitializer.updatePrivacyShow/updatePrivacyAgree`（同意记录键 `amap_sdk_v1`）；`showNative()` 用 `Marker` + `animateCamera` 显示与移动车标，惰性失败时 `disposeNativeMap()` 并自动回退栅格路径。
+  - **免 Key 高清栅格底图**（未配置 Key 或原生初始化失败）：`assets/map/index.html`，512px 高清无注记底图（`style=8&scl=2`）叠加透明注记层（`style=8&scl=1&ltype=4`），默认缩放 16。
 - 两条路径统一由 `GeoCoord.toGcj02()` 在本机完成坐标转换：STSP 上报为 WGS84、部分来源为 BD09，均转 GCJ-02；`GCJ02`/`UNKNOWN` 保持不变。
 - 栅格底图瓦片请求只含 `x/y/z`，不带坐标、VIN 或账号信息；原生 SDK 仅按高德 SDK 自身协议加载底图。
-- **App 内自填 Key（0.6.19）**：`AmapKey` 把 Key 存在本机 SharedPreferences（`amap_key/android`），不内置、不上传、不写日志；入口「我的 → 设置与账号 → 地图与位置 → 高德地图 Key」(`MapKeyUi`)，面板展示包名与本机签名 SHA-1（`AmapKey.signingSha1`，API<28 回退 `GET_SIGNATURES`）供高德开放平台绑定，支持保存后立即 `MapsInitializer.setApiKey` + `ServiceSettings.setApiKey` 生效、示例坐标「验证 Key」、清空回退。构建期注入（`CHERY_AMAP_ANDROID_KEY` / `maps.properties` 的 `amapAndroidKey`，见 `docs/BUILD.md`）仍保留作备选；仓库不内置任何 Key。行程轨迹所需的 Web JS Key 同理。
-- **首页位置条与地址解析（0.6.19）**：首页车图下方（原「更新于」一行）改为位置条，文案由 `HomeLocationStore.displayText()` 决定——有地址显示地址，只有经纬度显示「已定位 · lat, lng」（GCJ-02），无缓存显示「点击查看车辆位置」，右侧显示相对时间，点击进入 `VehicleMapActivity`。`MainActivity.requestHomeLocation()` 在车况位置缓存超过 10 分钟时经 `VehicleExecution.execute` 调 `gateway.mapLocation(vin)`（失败 5 分钟内不重试）；地址来自 `HomeLocationStore.reverseGeocode()`（高德搜索 SDK `com.amap.api:search:9.7.1`，来源 `app/libs/amap-search-9.7.1-nocore.jar`，见 `app/libs/README-amap-search.md`），**仅当用户填写了 Key 并在设置/Key 面板开启「首页地址解析」同意开关（`map_privacy/geocode_v1`）时调用**，每坐标一次、失败 10 分钟冷却，结果写回 `home_location` 缓存（`address` / `addressAt` / `fetchedAt`）；Key 无效错误（1001/1002/1008/1009）抛 `GeocodeKeyException` 供 UI 提示。不申请手机定位权限，未开启时地址解析不联网。
+- 高德 Android Key 需自行申请（绑定包名 `com.keytour.carkey` 与本应用签名 SHA-1），通过构建环境变量 `CHERY_AMAP_ANDROID_KEY` 或 `maps.properties` 的 `amapAndroidKey` 注入（见 `docs/BUILD.md`），仓库不内置任何 Key。行程轨迹所需的 Web JS Key 同理。
 
 ## 9. 桌面小组件
 
 - `WidgetCommandService` 接收按钮点击，控制类操作（开锁/空调/发动机等）需二次点击确认，防桌面误触。
 - 小组件刷新依赖账号会话；不同车型/平台只展示有状态证据的按钮（`WidgetCustomization`）。
-- 未自定义时使用「状态总览卡」布局（W1）：`widget_dynamic.xml`（4×2 / 4×3）与 `widget_dynamic_small.xml`（2×2）；背景改用 XML 渐变 `widget_background.xml`（`setImageViewResource`，不再生成 0.7–0.9 MB 位图，避免逼近 RemoteViews 1 MB 传输上限），`WidgetArtwork.chargeBar()` 绘制静态电量进度条位图（`RemoteViews` 不能运行动画），`WidgetArtwork.vehicleBitmap()` / `vehicleBitmapFromAssets()` 按 118×68dp 降采样车辆素材并内存缓存。`WidgetCustomization.defaults()` 随卡片规格给出默认按钮（完整/宽卡 4 个，小卡 2 个）。已自定义的小组件继续走原布局与样式。
-- W1 主区规则（0.6.19）：`WidgetDesign.dense(style,count,showHero,w1)` —— W1 只在按钮数 > 6 时收起「电量 + 车图」，不再套用旧版 `WidgetDesign.plan().showHero` 的高度阈值（此前 4 键 4×3 在高度 < 约 227dp 时会整块隐藏主区）；自定义组件仍沿用旧阈值。`WidgetDesign.w1Hero(...)` 决定主区可见性。W1 主区车图与首页同源：开启 360° 车模且没有自定义照片时取 `assets/car360/<Car360.color>/<DEFAULT_INDEX+1>.webp`，否则 `studio_t2`（捷途）/`studio_suv`；自定义 PNG 贴纸码优先；2×2 不放车图，仅保留「充电中」标记与电量进度条。
+- 未自定义时使用「状态总览卡」布局（W1）：`widget_dynamic.xml`（4×2 / 4×3）与 `widget_dynamic_small.xml`（2×2），由 `WidgetArtwork.card()` 绘制深林绿渐变背景、`WidgetArtwork.chargeBar()` 绘制静态电量进度条位图（`RemoteViews` 不能运行动画）、`WidgetArtwork.vehicleBitmap()` 按尺寸降采样车辆素材；`WidgetCustomization.defaults()` 随卡片规格给出默认按钮（完整/宽卡 4 个，小卡 2 个）。已自定义的小组件继续走原布局与样式。
 - `previewLayout/initialLayout` 为对应 W1 静态预览（`vehicle_widget*.xml`）。
 
 ## 9.1 首页充电动态与轮询
 
 - 仅默认首页现有电量位置：`studioHome()` 顶部电量槽与 `legacyDashboard()/hero()` 电量进度条在 `chargeStatus == "1"` 时改用 `ChargeBarView`（`ValueAnimator` 流动高光 + 末端呼吸光点），电量数值与「电量 · 充电中」标签高亮，状态行显示「⚡ 充电中」或「已插枪」；自定义画布卡片（`HomeCanvas`）不改。
 - `MainActivity.scheduleChargeRefresh()` / `chargeRefresh`：前台、默认首页、无弹窗、非编辑布局且车况充电中时，每 15 秒经 `VehicleExecution.execute` 静默调用 `gateway.state(vin)` 并 `acceptSnapshot` + `render()`；不置 `busy`、不显示 loading；离开首页/切后台/弹窗/编辑或 `chargeStatus != 1` 即停止。
-
-## 9.2 首页一屏布局（0.6.19）
-
-- `studioHome()` 车况卡（默认 8 格 + 进度条）、一键场景与三个主操作大圆保持不变；车图区 `StudioCarView` 改为 `LinearLayout.LayoutParams(-1, 0, 1f)` + `minimumHeight = 150dp` 占满剩余高度并居中（`RefreshScrollView` 的 `isFillViewport` 使内容不满一屏时按视口高度测量，小屏则回落到最小 150dp 可滚动），不再用 `screenHeightDp - 590` 经验值。
-- 内置车图 `studio_t2.webp` / `studio_suv.webp` / `studio_suv_light.webp` 去掉透明留白（内容框外留 8px）并转 WebP；`StudioCarView` 默认胎压标签锚点按新图重新对位（仍可拖动校准）。
-- 快捷坞：`HomeDock.defaults()` 改为 3 项不重复入口（`page:tailgate` 尾门 / `page:sunroof` 天窗 / `page:controls` 全部控制）；`HomeDock.normalize()` 把仍是旧默认 6 项（或旧默认逗号串）的已保存数据迁移为新默认，手动改过的保留；磁贴一行 3 格（> 6 个时 4 列紧凑）；删去常驻「自定义下方按钮」行，改为长按磁贴/坞区进入 `openHomeDockEditor()`（非长按动作的磁贴长按进入编辑，危险动作保留长按执行）；底部提示仅在蓝牙会话就绪时显示。
-- 更新横幅压成单行（版本 + 大小 + 更新药丸）；充电高亮色统一为 `ui.ready`（深色 `#34D399` / 浅色 `#17A866`）。
 
 ## 10. 线程与安全边界
 

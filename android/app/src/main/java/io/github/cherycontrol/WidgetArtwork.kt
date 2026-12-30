@@ -48,41 +48,17 @@ object WidgetArtwork {
   return bitmap
  }
 
- /** 内置车图（studio_* WebP）按目标尺寸下采样并缓存，避免把整张原图塞进 RemoteViews。 */
+ /** 内置车辆图（studio_* PNG）按目标尺寸下采样并缓存，避免把整张 1376px 原图塞进 RemoteViews。 */
  fun vehicleBitmap(context: Context,resId: Int,maxWidth: Int,maxHeight: Int): Bitmap? {
-  val key="res/$resId/$maxWidth/$maxHeight"
+  val key="$resId/$maxWidth/$maxHeight"
   vehicleCache[key]?.let {if(!it.isRecycled) return it}
   val dm=context.resources.displayMetrics
   val targetW=(maxWidth*dm.density).toInt().coerceAtLeast(1);val targetH=(maxHeight*dm.density).toInt().coerceAtLeast(1)
   val bounds=BitmapFactory.Options().apply {inJustDecodeBounds=true}
   BitmapFactory.decodeResource(context.resources,resId,bounds)
-  val sample=sampleFor(bounds.outWidth,bounds.outHeight,targetW,targetH)
-  val decoded=BitmapFactory.decodeResource(context.resources,resId,BitmapFactory.Options().apply {inSampleSize=sample;inScaled=false}) ?: return null
-  return fitAndCache(key,decoded,targetW,targetH)
- }
-
- /** 360° 车模（assets/car360/<颜色>/<帧>.webp）按目标尺寸下采样并缓存，让桌面小组件与首页车模同源。 */
- fun vehicleBitmapFromAssets(context: Context,path: String,maxWidth: Int,maxHeight: Int): Bitmap? {
-  val key="asset/$path/$maxWidth/$maxHeight"
-  vehicleCache[key]?.let {if(!it.isRecycled) return it}
-  val dm=context.resources.displayMetrics
-  val targetW=(maxWidth*dm.density).toInt().coerceAtLeast(1);val targetH=(maxHeight*dm.density).toInt().coerceAtLeast(1)
-  return runCatching {
-   val bounds=BitmapFactory.Options().apply {inJustDecodeBounds=true}
-   context.assets.open(path).use {BitmapFactory.decodeStream(it,null,bounds)}
-   val sample=sampleFor(bounds.outWidth,bounds.outHeight,targetW,targetH)
-   val decoded=context.assets.open(path).use {BitmapFactory.decodeStream(it,null,BitmapFactory.Options().apply {inSampleSize=sample;inScaled=false})} ?: return@runCatching null
-   fitAndCache(key,decoded,targetW,targetH)
-  }.getOrNull()
- }
-
- private fun sampleFor(width: Int,height: Int,targetW: Int,targetH: Int): Int {
   var sample=1
-  while(width>0 && height>0 && width/(sample*2)>=targetW && height/(sample*2)>=targetH) sample*=2
-  return sample
- }
-
- private fun fitAndCache(key: String,decoded: Bitmap,targetW: Int,targetH: Int): Bitmap {
+  while(bounds.outWidth/(sample*2)>=targetW && bounds.outHeight/(sample*2)>=targetH) sample*=2
+  val decoded=BitmapFactory.decodeResource(context.resources,resId,BitmapFactory.Options().apply {inSampleSize=sample;inScaled=false}) ?: return null
   val ratio=minOf(targetW.toFloat()/decoded.width,targetH.toFloat()/decoded.height,1f)
   val out=Bitmap.createBitmap((decoded.width*ratio).toInt().coerceAtLeast(1),(decoded.height*ratio).toInt().coerceAtLeast(1),Bitmap.Config.ARGB_8888)
   Canvas(out).drawBitmap(decoded,null,Rect(0,0,out.width,out.height),Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))

@@ -50,16 +50,14 @@ open class VehicleWidgetProvider: AppWidgetProvider() {
    val selected=all.take(if(customized) capPlan.capacity else WidgetCustomization.capacity(style))
    if(all.size>selected.size) layoutError="仅显示前 ${selected.size}/${all.size} 项，请拉大组件"
    val plan=design.plan(style,selected.size,size.first,size.second)
+   val dense=style=="full" && selected.isNotEmpty() && (selected.size>6 || !plan.showHero)
    val w1=!customized
-   // 0.6.19：W1 状态总览卡不再套用旧版 WidgetDesign.plan「高度不足就隐藏主区」的阈值，4×3 也始终显示电量 + 车图。
-   val dense=WidgetDesign.dense(style,selected.size,plan.showHero,w1)
    val small=w1 && style=="small"
    val v=RemoteViews(c.packageName,if(small) R.layout.widget_dynamic_small else R.layout.widget_dynamic)
    val opacity=(r?.backgroundOpacity ?: 100).coerceIn(0,100)
    val base=design.backgroundRGB()
    val fill=android.graphics.Color.argb(opacity*255/100,android.graphics.Color.red(base),android.graphics.Color.green(base),android.graphics.Color.blue(base))
-   // W1 背景改用 XML 渐变 drawable（< 1 KB），不再生成 500–640px 位图，避免与车图/进度条一起逼近 RemoteViews 1 MB 传输上限。
-   if(w1) v.setImageViewResource(R.id.widget_background_image,R.drawable.widget_background)
+   if(w1) v.setImageViewBitmap(R.id.widget_background_image,WidgetArtwork.card(size.first,size.second,design.radius))
    else v.setImageViewBitmap(R.id.widget_background_image,WidgetArtwork.rounded(size.first,size.second,design.radius,fill))
    val light=customized && design.lightBackground()
    if(customized) {
@@ -83,7 +81,7 @@ open class VehicleWidgetProvider: AppWidgetProvider() {
    v.setTextViewText(R.id.widget_state,if(small) "$range km" else "综合续航 $range km")
    v.setTextViewText(R.id.widget_compact_state,"综合续航 $range km")
    v.setTextViewText(R.id.widget_climate,if(valid) "空调 ${r!!.temperature}℃ · ${r.minutes} 分钟 · 缓存车况" else "登录后绑定车辆")
-   val w1Hero=WidgetDesign.w1Hero(style,selected.size,w1,plan.showHero)
+   val w1Hero=w1 && !dense && (small || selected.isNotEmpty())
    v.setViewVisibility(R.id.widget_hero,if(w1Hero || (!w1 && style=="full" && !dense && selected.isNotEmpty())) android.view.View.VISIBLE else android.view.View.GONE)
    v.setViewVisibility(R.id.widget_compact_state,if(w1) (if(dense && selected.isNotEmpty()) android.view.View.VISIBLE else android.view.View.GONE) else (if((style=="wide" && selected.size<=4) || dense) android.view.View.VISIBLE else android.view.View.GONE))
    v.setViewVisibility(R.id.widget_refresh,if(legacy || w1) android.view.View.VISIBLE else android.view.View.GONE)
@@ -193,14 +191,7 @@ open class VehicleWidgetProvider: AppWidgetProvider() {
    v.setViewVisibility(R.id.widget_header_sticker,if(!small && !(w1 && w1Hero) && (style!="full" || dense) && !large && !medium && showSticker) android.view.View.VISIBLE else android.view.View.GONE)
    v.setViewVisibility(R.id.widget_hero_sticker,if(showSticker && !small && (!w1 || w1Hero)) android.view.View.VISIBLE else android.view.View.GONE)
    val suvRes=if(r?.provider=="jetour") R.drawable.studio_t2 else R.drawable.studio_suv
-   // W1 主区车图与首页同源：首页用的 360° 车模当前帧（已开启且没有自定义照片）> 默认山海 T2 车图；2×2 不放车图。
-   val heroBitmap=if(w1 && custom==null && !small) runCatching {
-    val provider=r?.provider ?: "chery";val vin=r?.vin.orEmpty()
-    val customPhoto=provider=="jetour" && vin.isNotBlank() && VehicleStickers.file(c,provider,vin).let {it.length() in 1..1048576}
-    if(provider=="jetour" && Car360.enabled(c) && vin.isNotBlank() && !customPhoto)
-     WidgetArtwork.vehicleBitmapFromAssets(c,"car360/${Car360.color(c)}/"+String.format(java.util.Locale.US,"%03d",Car360.DEFAULT_INDEX+1)+".webp",118,68)
-    else WidgetArtwork.vehicleBitmap(c,suvRes,118,68)
-   }.getOrNull() else null
+   val heroBitmap=if(w1 && custom==null && sticker=="suv") runCatching {WidgetArtwork.vehicleBitmap(c,suvRes,118,68)}.getOrNull() else null
    for(view in listOf(R.id.widget_large_sticker,R.id.widget_medium_sticker,R.id.widget_header_sticker,R.id.widget_hero_sticker)) {
     when {
      custom!=null -> v.setImageViewBitmap(view,custom)

@@ -51,12 +51,6 @@ data class WidgetDesign(
   val colors=linkedMapOf("forest" to 0xff141e1c.toInt(),"slate" to 0xff222936.toInt(),"blue" to 0xff14263d.toInt(),"warm" to 0xff35271e.toInt())
   val metricTitles=linkedMapOf("range" to "续航","oil" to "油量","battery" to "电量","lock" to "车锁","air" to "空调","engine" to "发动机")
   fun defaults(style: String)=WidgetDesign(buttonSize=if(style=="small") "compact" else "normal")
-  /** 主区是否进入紧凑模式：W1 状态总览卡只看按钮数量（>6），自定义组件才套用旧版 plan.showHero 的高度阈值。 */
-  fun dense(style: String,count: Int,showHero: Boolean,w1: Boolean): Boolean =
-   style=="full" && count>0 && (count>6 || (!w1 && !showHero))
-  /** W1 是否显示「电量 + 车图」主区。 */
-  fun w1Hero(style: String,count: Int,w1: Boolean,showHero: Boolean): Boolean =
-   w1 && !dense(style,count,showHero,w1) && (style=="small" || count>0)
   fun parse(text: String): WidgetDesign {
    if(text.isBlank()) return WidgetDesign()
    require(text.toByteArray().size<=2048)

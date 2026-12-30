@@ -63,10 +63,10 @@ class VehicleMapActivity: Activity() {
  private val provider get()=intent.getStringExtra("provider").orEmpty()
  private val name get()=intent.getStringExtra("name").orEmpty().take(60).ifBlank {"我的爱车"}
  private val preview get()=applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE!=0 && intent.getBooleanExtra("preview",false)
- private val loadingTimeout=Runnable {if(!loaded && !isDestroyed && (mapView!=null || nativeMap!=null)) showFailure("地图加载超时","请检查网络后重试；若使用高德原生地图，请确认已填写有效的高德 Android Key（设置与账号 → 高德地图 Key）。",keyFix=true)}
+ private val loadingTimeout=Runnable {if(!loaded && !isDestroyed && (mapView!=null || nativeMap!=null)) showFailure("地图加载超时","请检查网络后重试；若使用高德原生地图，请确认已配置有效的高德 Android Key。")}
  private val poll=object: Runnable {override fun run() {pollMap();if(resumed && mapView!=null) handler.postDelayed(this,500)}}
- /** 自己填写或构建时注入了高德 Android Key 时使用原生 3D 矢量地图（M1）；否则回退免 Key 高清栅格地图。 */
- private fun nativeAvailable()=AmapKey.current(this).isNotBlank()
+ /** 配置了高德开放平台 Android Key 时使用原生 3D 矢量地图（M1）；否则回退免 Key 高清栅格地图。 */
+ private fun nativeAvailable()=runCatching {getString(R.string.amap_android_key).trim().isNotEmpty()}.getOrDefault(false)
  private fun consentKey()=if(nativeAvailable()) "amap_sdk_v1" else "amap_web_v1"
  override fun onCreate(state: Bundle?) {
   super.onCreate(state)
@@ -119,8 +119,6 @@ class VehicleMapActivity: Activity() {
   initializeWebMap()
  }
  private fun initializeNativeMap() {
-  // 运行时注入用户自填的 Key（也兼容构建期注入），随后声明 SDK 隐私合规状态。
-  AmapKey.consentMapSdk(this)
   MapsInitializer.updatePrivacyShow(this,true,true)
   MapsInitializer.updatePrivacyAgree(this,true)
   val view=MapView(this);nativeMap=view
@@ -287,16 +285,10 @@ class VehicleMapActivity: Activity() {
   } else mapView?.evaluateJavascript("window.cheryMap && window.cheryMap.recenter()",null)
  }
  private fun clearPoint() {pointToken="";deliveredToken="";location=null;displayedPoint=null;runCatching {marker?.remove()};marker=null;mapView?.let {runCatching {it.evaluateJavascript("window.cheryMap && window.cheryMap.clear()",null)}};setControls()}
- private fun showFailure(title: String,message: String,keyFix: Boolean=false) {
+ private fun showFailure(title: String,message: String) {
   ++request;reading=false;clearPoint();disposeMap();failure.removeAllViews();failureScroll.visibility=View.VISIBLE
   ui.label(failure,title,19f,ui.white,true);ui.space(failure,10);ui.label(failure,message,14f,ui.secondary);ui.space(failure,18)
   failure.addView(ui.action("重试") {prepareMap()})
-  if(keyFix && nativeAvailable()) {
-   ui.space(failure,8)
-   failure.addView(ui.action("Key 可能无效 · 去填写 Key") {MapKeyUi.show(this) {recreate()}})
-   ui.space(failure,8)
-   failure.addView(ui.action("恢复免 Key 地图") {AmapKey.clear(this);recreate()})
-  }
   status.text=title;details.text="车辆位置不会自动跳转到其他 App。";setControls()
  }
  private fun navigate() {
@@ -309,7 +301,7 @@ class VehicleMapActivity: Activity() {
  private fun privacySettings(): AlertDialog {
   val key=consentKey()
   val provider=if(nativeAvailable()) "高德地图 SDK（原生矢量地图）" else "高德地图底图"
-  val dialog=AlertDialog.Builder(this).setTitle("高德地图服务").setMessage("仅在此页面加载$provider。车辆坐标用于地图显示；若你在设置里开启了「首页地址解析」，坐标还会发送给高德换取文字地址。均不申请手机定位权限。可查看隐私政策或撤回地图服务同意。")
+  val dialog=AlertDialog.Builder(this).setTitle("高德地图服务").setMessage("仅在此页面加载$provider。车辆坐标用于地图显示，不申请手机定位权限。可查看隐私政策或撤回地图服务同意。")
    .setNegativeButton("关闭",null).setNeutralButton("隐私政策") {_,_->openPrivacy()}
   if(privacy.getBoolean(key,false)) dialog.setPositiveButton("撤回同意") {_,_->
    if(privacy.edit().remove(key).commit()) {

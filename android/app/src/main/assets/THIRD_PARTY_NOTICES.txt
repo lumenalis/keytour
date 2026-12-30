@@ -59,22 +59,16 @@ Map data and tiles are © 高德地图 (Amap / AutoNavi) and are governed by the
 of service and privacy policy, not by the MIT License of this project:
   Terms:   https://www.amap.com/terms
   Privacy: https://lbs.amap.com/pages/privacy/
-When the user supplies their own optional AMap Android SDK key (in the app under
-Settings → 地图与位置, or at build time), the vehicle map page uses the AMap Android 3D Map
-SDK (com.amap.api:3dmap:10.0.600, © 高德地图 / AutoNavi), and the home location bar may use
-the AMap Android Search SDK (com.amap.api:search:9.7.1, bundled as
-app/libs/amap-search-9.7.1-nocore.jar with two core classes duplicated by 3dmap removed),
-both governed by AMap's terms and SDK privacy policy. Embedded in the APK, they are
-initialized only after an explicit in-app consent prompt; the key is not bundled and the
-default public build contains none. Reverse geocoding (vehicle coordinates → street address
-shown on the home location bar) runs only when the user enables "首页地址解析" in the app,
-at most once per 10 minutes, with the result cached locally. Without a key (including the
-default public build) the map falls back to the raster tiles above and no native SDK is used.
+When the builder supplies their own optional AMap Android SDK key, the vehicle map page
+uses the AMap Android 3D Map SDK (com.amap.api:3dmap:10.0.600, © 高德地图 / AutoNavi),
+whose use is governed by AMap's terms and SDK privacy policy; the SDK is initialized only
+after an explicit in-app consent prompt. Without such a key (including the default public
+build) the map falls back to the raster tiles above and no native SDK is initialized.
 The optional trip-track map (if you configure your own Web JS API key) is loaded only
 after an explicit in-app consent prompt and remains subject to AMap's terms.
-No phone location permission is used by the map page or the home location bar; vehicle
-coordinates come from the vehicle status snapshot and are converted WGS84/BD09 → GCJ-02
-locally for display; they are not sent to the tile server by this app.
+No phone location permission is used by the map page; vehicle coordinates come from the
+vehicle status snapshot and are converted WGS84/BD09 → GCJ-02 locally for display; they
+are not sent to the tile server by this app.
 
 4. App icon / 应用图标
 ----------------------
@@ -84,11 +78,9 @@ under the MIT License. It contains no manufacturer logo or third-party artwork.
 
 5. Built-in vehicle imagery / 内置车辆素材
 ------------------------------------------
-(1) Static illustration: res/drawable-nodpi/studio_t2.webp (the black Jetour Shanhai
-T2 on a transparent background, translucent margins cropped and re-encoded as WebP; the
-upstream studio_suv / studio_suv_light illustrations are handled the same way) comes from
-the author's first self-use build of this project. It is shown only to represent the
-compatible vehicle model in the UI.
+(1) Static illustration: res/drawable-nodpi/studio_t2.png (the black Jetour Shanhai
+T2 on a transparent background) comes from the author's first self-use build of
+this project. It is shown only to represent the compatible vehicle model in the UI.
 (2) 360° body frames: assets/car360/<color>/001..036.webp (5 colors × 36 frames)
 are derived from the public 360° model viewer frames of the 2026 Jetour Traveler on
 the manufacturer's official website, cropped, downscaled and recompressed for

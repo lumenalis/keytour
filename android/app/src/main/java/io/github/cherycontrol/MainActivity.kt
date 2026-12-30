@@ -72,7 +72,6 @@ class MainActivity: Activity() {
     private var chargePolling=false
     private var lastRefreshAt=0L
     private val CHARGE_POLL_MS=15_000L
-    private val HOME_LOC_RETRY_MS=5*60_000L
     private val chargeRefresh=object: Runnable {
         override fun run() {
             if(isDestroyed || isFinishing || !foreground || !loggedIn || preview || studioTab!="home" || overlay?.isShowing==true || homeCanvas?.editing==true) return
@@ -110,12 +109,6 @@ class MainActivity: Activity() {
     private var appearanceStamp=""
     private var updateBannerShown=-1L
     private var whatsNewShowing=false
-    private var homeLocAttemptVin=""
-    private var homeLocAttemptAt=0L
-    private var homeLocInFlight=false
-    private var homeGeoInFlight=false
-    private var previewHomeLoc: HomeLocation?=null
-    private val homeGeoExecutor=Executors.newSingleThreadExecutor {r->Thread(r,"home-geocode").apply {isDaemon=true}}
     private fun actionTitle(action: Action)=if(stsp() && action==Action.START) "启动发动机" else action.title
     private fun stsp()=selected?.let(VehiclePresentation::stsp)==true
 
@@ -1082,8 +1075,8 @@ class MainActivity: Activity() {
                     val resolved=HomeTopLayoutStore.resolve(slot,car,snapshot,ui)
                     val batterySlot=slot.fieldKey=="battery" || (slot.fieldKey=="auto_energy" && VehiclePresentation.electric(car))
                     val charging=batterySlot && chargingNow
-                    val dotColor=resolved.statusDotColor ?: if(charging) ui.ready else null
-                    val valueColor=if(charging) ui.ready else resolved.valueColor
+                    val dotColor=resolved.statusDotColor ?: if(charging) ui.mint else null
+                    val valueColor=if(charging) ui.mint else resolved.valueColor
                     val col=ui.column().apply {gravity=Gravity.CENTER_HORIZONTAL;setPadding(ui.dp(4),0,ui.dp(4),0)}
                     if(dotColor!=null) {
                         val top=ui.row().apply {gravity=Gravity.CENTER}
@@ -1107,7 +1100,7 @@ class MainActivity: Activity() {
                     }
                     ui.space(col,4)
                     val label=if(charging) "充电中 · "+resolved.bottomLabel.replace(" ","") else resolved.bottomLabel
-                    col.addView(ui.text(label,10.5f,if(charging) ui.ready else ui.secondary).apply {gravity=Gravity.CENTER;maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END},LinearLayout.LayoutParams(-1,-2))
+                    col.addView(ui.text(label,10.5f,if(charging) ui.mint else ui.secondary).apply {gravity=Gravity.CENTER;maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END},LinearLayout.LayoutParams(-1,-2))
                     ui.weighted(row,col)
                 }
                 telemetry.addView(row)
@@ -1117,28 +1110,8 @@ class MainActivity: Activity() {
             root.addView(telemetry);ui.space(root,12)
         }
         fun addCarStage() {
-            val stage=StudioCarView(this,provider,car.getString("vin"),snapshot,car=car,onCustomize={openHomeTopLayoutEditor()})
-            stage.minimumHeight=ui.dp(150)
-            root.addView(stage,LinearLayout.LayoutParams(-1,0,1f))
-            val vin=car.getString("vin")
-            val loc=if(preview) previewHomeLocation() else HomeLocationStore.cached(this,vin)
-            val locRow=ui.row().apply {
-                gravity=Gravity.CENTER_VERTICAL
-                minimumHeight=ui.dp(30)
-                setPadding(ui.dp(2),0,ui.dp(2),0)
-                contentDescription="车辆位置："+HomeLocationStore.displayText(loc)+"，点击查看地图"
-            }
-            locRow.addView(ui.icon(R.drawable.ic_location,15,ui.mint));ui.gap(locRow,7)
-            val locText=ui.label(locRow,HomeLocationStore.displayText(loc),12.5f,if(loc!=null) ui.white else ui.secondary,true).apply {
-                maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END
-            }
-            ui.weighted(locRow,locText)
-            val ago=loc?.let {HomeLocationStore.relativeTime(it.fetchedAt,System.currentTimeMillis())}.orEmpty()
-            if(ago.isNotBlank()) {ui.gap(locRow,8);ui.label(locRow,ago,10.5f,ui.secondary)}
-            ui.gap(locRow,4);locRow.addView(ui.icon(R.drawable.ic_chevron,14,ui.secondary))
-            ui.interactive(locRow) {location()}
-            root.addView(locRow);ui.space(root,8)
-            if(!preview) requestHomeLocation(vin)
+            root.addView(StudioCarView(this,provider,car.getString("vin"),snapshot,car=car,onCustomize={openHomeTopLayoutEditor()}),LinearLayout.LayoutParams(-1,ui.dp((resources.configuration.screenHeightDp-590).coerceIn(170,235))))
+            ui.label(root,"更新于 "+snapshot.optString("time").ifBlank {"等待上报"},10.5f,ui.secondary).apply {gravity=Gravity.CENTER};ui.space(root,10)
         }
         if(topLayout.carFirst) { addCarStage(); addTelemetryBar() } else { addTelemetryBar(); addCarStage() }
         sceneCard(true)
@@ -1203,14 +1176,12 @@ class MainActivity: Activity() {
             ui.label(cell,if(hold) "$title(长按)" else title,if(compact) 10f else 11.5f,if(active) tint else ui.white,true).apply {gravity=Gravity.CENTER;maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END}
             ui.interactive(cell,enabled) {if(hold)Toast.makeText(this,"请长按操作",Toast.LENGTH_SHORT).show() else work()}
             if(hold)cell.setOnLongClickListener {if(cell.isEnabled) {cell.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);work()};true}
-            else cell.setOnLongClickListener {openHomeDockEditor();true}
             if(!usesBle) return cell
             return FrameLayout(this).apply {
                 addView(cell,FrameLayout.LayoutParams(-1,-2))
                 addView(bleBadgeView(),FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.END).apply {
                     topMargin=ui.dp(5); rightMargin=ui.dp(5)
                 })
-                setOnLongClickListener {if(hold) {if(cell.isEnabled) {cell.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);work()}} else openHomeDockEditor();true}
             }
         }
         val hero=ui.row().apply {gravity=Gravity.CENTER_VERTICAL}
@@ -1235,7 +1206,7 @@ class MainActivity: Activity() {
         }
         val lockNext=WidgetToggle.next("LOCK",snapshot);val unlocked=lockNext==Action.LOCK
         ui.weighted(hero,circleHero(if(lockNext==null)"车锁" else if(unlocked)"上锁" else "解锁",if(unlocked)R.drawable.ic_lock else R.drawable.ic_unlock,canControl() && (lockNext!=null || bleReady),!unlocked && preferences.getBoolean("holdUnlock",true) && !preferences.getBoolean("confirm",true),false,if(unlocked) ui.orange else null,usesBle=bleReady) {requestToggle("LOCK")})
-        dock.addView(hero);ui.space(dock,12)
+        dock.addView(hero);ui.space(dock,18)
         val buttons=mutableListOf<View>()
         val dockItems=HomeDock.load(this)
         val dockCompact=dockItems.size>6
@@ -1278,18 +1249,25 @@ class MainActivity: Activity() {
                 active=HomeDock.active(action,item.parameters,snapshot),hold=hold,
                 usesBle=bleReady && basic!=null && BleHomeBridge.supports(basic),open=work)
         }
-        // 一行 3 格；7–8 个改为两行四列的紧凑格子。
-        val perRow=if(buttons.size>6) 4 else 3
+        // 1–3 个一行；4 个排成两行两列；7–8 个改为两行四列的紧凑格子。
+        val perRow=when {buttons.size<=3 -> 3;buttons.size==4 -> 2;buttons.size<=6 -> 3;else -> 4}
         buttons.chunked(perRow).forEachIndexed {index,items->
             if(index>0) ui.space(dock,if(dockCompact) 8 else 10)
             val line=ui.row()
             items.forEachIndexed {i,item->if(i>0) ui.gap(line,if(dockCompact) 7 else 10);ui.weighted(line,item)}
             dock.addView(line)
         }
-        dock.isLongClickable=true
-        dock.setOnLongClickListener {openHomeDockEditor();true}
+        if(buttons.isNotEmpty()) ui.space(dock,10)
+        run {
+            val customRow=ui.row().apply {gravity=Gravity.END}
+            val customBtn=ui.text("自定义下方按钮",11f,ui.secondary,true).apply {
+                setPadding(ui.dp(8),ui.dp(4),ui.dp(4),ui.dp(4))
+                ui.interactive(this,true) {openHomeDockEditor()}
+            }
+            customRow.addView(customBtn);dock.addView(customRow)
+        }
         root.addView(dock)
-        if(bleReady) {ui.space(root,10);ui.label(root,"蓝牙数字钥匙已连接 · 带「蓝牙」角标的按钮将离线直控。",11f,0xFF0A84FF.toInt()).apply {gravity=Gravity.CENTER}}
+        ui.space(root,12);ui.label(root,if(bleReady) "蓝牙数字钥匙已连接 · 带「蓝牙」角标的按钮将离线直控。" else "车况为云端快照，控制结果以回执及实车为准。",11f,if(bleReady) 0xFF0A84FF.toInt() else ui.secondary).apply {gravity=Gravity.CENTER}
     }
     private fun studioVehicle() {
         studioHeader("车辆");noticeView(root);pending()?.let {pendingCard(it)};val car=selected ?: run {emptyGarage();return}
@@ -1643,17 +1621,17 @@ class MainActivity: Activity() {
             val chargeMetric=charging && name=="电量"
             val combined=android.text.SpannableString("$value $unit").apply {
                 setSpan(android.text.style.RelativeSizeSpan(.5f),value.length+1,length,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                setSpan(android.text.style.ForegroundColorSpan(if(chargeMetric) ui.ready else ui.secondary),value.length+1,length,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                setSpan(android.text.style.ForegroundColorSpan(if(chargeMetric) ui.mint else ui.secondary),value.length+1,length,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
             metric.addView(ui.text("",23f,ui.white,true).apply {text=combined;gravity=Gravity.CENTER;maxLines=1;setAutoSizeTextTypeUniformWithConfiguration(14,23,1,android.util.TypedValue.COMPLEX_UNIT_SP)},LinearLayout.LayoutParams(-1,ui.dp(32)))
-            ui.space(metric,6);ui.label(metric,if(chargeMetric) "电量 · 充电中" else name,11f,if(chargeMetric) ui.ready else ui.secondary).apply {gravity=Gravity.CENTER};ui.weighted(metrics,metric)
+            ui.space(metric,6);ui.label(metric,if(chargeMetric) "电量 · 充电中" else name,11f,if(chargeMetric) ui.mint else ui.secondary).apply {gravity=Gravity.CENTER};ui.weighted(metrics,metric)
             }
             panel.addView(metrics)
         }
         ui.space(panel,14);ui.line(panel);panel.addView(closure)
         batteryPct.toDoubleOrNull()?.takeIf {it.isFinite() && it in 0.0..100.0}?.let {percent->
             ui.space(panel,12)
-            panel.addView(ChargeBarView(this,percent.toFloat(),charging,if(percent<20) ui.orange else ui.ready).apply {contentDescription=if(charging) "动力电池充电中 $percent%" else "动力电池电量 $percent%"},LinearLayout.LayoutParams(-1,ui.dp(if(charging) 10 else 6)))
+            panel.addView(ChargeBarView(this,percent.toFloat(),charging,if(percent<20) ui.orange else ui.mint).apply {contentDescription=if(charging) "动力电池充电中 $percent%" else "动力电池电量 $percent%"},LinearLayout.LayoutParams(-1,ui.dp(if(charging) 10 else 6)))
         }
         if(electric) {
             val cltc=VehiclePresentation.number(snapshot.opt("electricitymileageCltc"));val wltc=VehiclePresentation.number(snapshot.opt("electricitymileageWltc"))
@@ -1977,48 +1955,6 @@ class MainActivity: Activity() {
             if(permissions.trunkUnlock) option("仅解锁后备箱") {zhiyunControl("zhiyun:trunkUnlock")}
         }
     }
-    private fun previewHomeLocation(): HomeLocation = previewHomeLoc ?: HomeLocation(31.2155,121.5510,VehicleCoordinateSystem.GCJ02,"演示数据",fetchedAt=System.currentTimeMillis()).also {previewHomeLoc=it}
-    /**
-     * 首页位置条：车辆经纬度每 10 分钟最多读取一次；地址解析只在用户填写高德 Key 并在设置中明确同意后调用，
-     * 成功或失败都写回本机缓存（失败 10 分钟内不重试），避免重复请求与渲染循环。
-     */
-    private fun requestHomeLocation(vin: String) {
-        if(preview || !loggedIn || !supported() || studioTab!="home" || !::service.isInitialized || provider=="zhiyun") return
-        val now=System.currentTimeMillis()
-        val gateway=service
-        val cached=HomeLocationStore.cached(this,vin)
-        if(HomeLocationStore.needsFetch(cached,now)) {
-            if(homeLocInFlight || (homeLocAttemptVin==vin && now-homeLocAttemptAt<HOME_LOC_RETRY_MS)) return
-            homeLocInFlight=true;homeLocAttemptVin=vin;homeLocAttemptAt=now
-            VehicleExecution.execute({
-                runCatching {
-                    val point=gateway.mapLocation(vin)
-                    if(service===gateway) HomeLocationStore.save(applicationContext,vin,HomeLocation(point.latitude,point.longitude,point.system,point.reportedAt,fetchedAt=System.currentTimeMillis()))
-                }
-            },{
-                runOnUiThread {
-                    homeLocInFlight=false
-                    if(!isDestroyed && !isFinishing && studioTab=="home" && selected?.optString("vin")==vin) render()
-                }
-            })
-            return
-        }
-        if(homeGeoInFlight || cached==null || !HomeLocationStore.needsAddress(this,cached,now)) return
-        homeGeoInFlight=true
-        val (gcjLat,gcjLng)=cached.displayPoint()
-        homeGeoExecutor.execute {
-            val at=System.currentTimeMillis()
-            val address=runCatching {HomeLocationStore.reverseGeocode(applicationContext,gcjLat,gcjLng)}.getOrNull()?.trim().orEmpty()
-            val latest=HomeLocationStore.cached(applicationContext,vin)
-            if(latest!=null && kotlin.math.abs(latest.latitude-cached.latitude)<1e-9 && kotlin.math.abs(latest.longitude-cached.longitude)<1e-9) {
-                HomeLocationStore.save(applicationContext,vin,latest.copy(address=address,addressAt=at))
-            }
-            runOnUiThread {
-                homeGeoInFlight=false
-                if(!isDestroyed && !isFinishing && studioTab=="home" && selected?.optString("vin")==vin) render()
-            }
-        }
-    }
     private fun location() {
         val car=selected ?: return
         startActivity(Intent(this,VehicleMapActivity::class.java).putExtra("vin",car.getString("vin")).putExtra("provider",provider).putExtra("name",carName(car)).putExtra("preview",preview))
@@ -2028,15 +1964,18 @@ class MainActivity: Activity() {
         val offer=if(preview || busy) null else UpdateCenter.bannerOffer(this)
         updateBannerShown=offer?.versionCode ?: -1L
         if(offer==null) return
-        val card=ui.panel(10,ui.accentSurface,16).apply {tag="update-banner"}
-        val row=ui.row().apply {gravity=Gravity.CENTER_VERTICAL}
-        row.addView(ui.icon(R.drawable.ic_download,18,ui.mint));ui.gap(row,10)
-        val title=ui.label(row,"发现新版本 ${offer.versionName} · ${"%.2f".format(offer.size/1048576.0)} MB",13f,ui.white,true).apply {maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END}
-        ui.weighted(row,title);ui.gap(row,8)
+        val card=ui.panel(12,ui.accentSurface,16).apply {tag="update-banner"}
+        val row=ui.row()
+        row.addView(ui.icon(R.drawable.ic_download,20,ui.mint));ui.gap(row,12)
+        val text=ui.column()
+        ui.label(text,"发现新版本 ${offer.versionName}",14f,ui.white,true)
+        ui.space(text,3)
+        ui.label(text,"查看更新内容并安装 · ${"%.2f".format(offer.size/1048576.0)} MB",11.5f,ui.secondary)
+        ui.weighted(row,text);ui.gap(row,8)
         row.addView(ui.pill("更新",ui.mint))
         card.addView(row)
         ui.interactive(card) {startActivity(Intent(this,UpdateActivity::class.java))}
-        root.addView(card);ui.space(root,8)
+        root.addView(card);ui.space(root,12)
     }
     private fun syncUpdateBanner() {
         if(preview) return
@@ -2113,16 +2052,6 @@ class MainActivity: Activity() {
                 ui.line(vehicleSettings,52);vehicleSettings.addView(ui.listRow("车辆图片","默认山海 T2 车图 · 可自定义本机图片",R.drawable.ic_car) {dialog?.dismiss();openVehicleImage()})
                 ui.line(vehicleSettings,52);vehicleSettings.addView(ui.listRow("首页按钮","从全部车控选择车辆图片下方的按钮（最多 8 个）",R.drawable.ic_car) {dialog?.dismiss();openHomeDockEditor()})}
             body.addView(vehicleSettings)
-            ui.space(body,18)
-            ui.label(body,"地图与位置",12f,ui.secondary,true);ui.space(body,8)
-            val mapSettings=ui.panel(0,ui.card,16)
-            val savedKey=AmapKey.saved(this)
-            val keyState=when {savedKey.isNotBlank()->"已填写（··${savedKey.takeLast(4)}）";AmapKey.bundled(this).isNotBlank()->"构建时已配置";else->"未填写 · 使用免 Key 栅格地图"}
-            mapSettings.addView(ui.listRow("高德地图 Key","选填 · 当前：$keyState",R.drawable.ic_location) {dialog?.dismiss();MapKeyUi.show(this@MainActivity){render()}})
-            ui.line(mapSettings,52)
-            val geoOn=AmapKey.geocodeAllowed(this) && AmapKey.current(this).isNotBlank()
-            mapSettings.addView(ui.listRow("首页地址解析",if(geoOn) "已开启 · 车辆坐标会发送给高德换取文字地址" else "未开启 · 首页只显示经纬度",R.drawable.ic_location) {dialog?.dismiss();MapKeyUi.show(this@MainActivity){render()}})
-            body.addView(mapSettings)
             ui.space(body,18)
             ui.label(body,"交互偏好",12f,ui.secondary,true);ui.space(body,8)
             val confirmCard=ui.panel(0,ui.card,16)
