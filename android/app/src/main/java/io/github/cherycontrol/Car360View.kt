@@ -151,8 +151,11 @@ class Car360View(context: Context,private val color: String):View(context) {
   private const val FLING_MIN=24f
   private const val FLING_STOP=8f
   private const val FLING_MAX=1440f
-  /** 960×419 ARGB_8888 单帧约 1.6 MB，缓存上限约 16 MB。 */
+  /** 960×411 ARGB_8888 单帧约 1.6 MB，缓存上限约 16 MB。 */
   private const val CACHE_BYTES=16*1024*1024
+  /** 每帧图片的像素尺寸（所有颜色统一），首页胎压标签按它计算车图实际显示矩形。 */
+  const val FRAME_WIDTH=960
+  const val FRAME_HEIGHT=411
 
   private val cache=object:LruCache<String,Bitmap>(CACHE_BYTES) {
    override fun sizeOf(key: String,value: Bitmap):Int=value.byteCount

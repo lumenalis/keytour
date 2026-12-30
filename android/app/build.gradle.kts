@@ -35,8 +35,8 @@ android {
         minSdk = 26
         targetSdk = 35
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 1_000_028
-        versionName = "0.6.20"
+        versionCode = 1_000_029
+        versionName = "0.6.21"
         resValue("string", "vehicle_sdk_version", bundledVehicleSDKVersion)
         // 只保留 64 位原生库：高德 3D 地图引擎的 32 位 .so 约 6.4 MB，去掉后安装包明显变小。
         ndk { abiFilters += listOf("arm64-v8a") }

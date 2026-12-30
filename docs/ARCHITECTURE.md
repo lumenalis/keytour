@@ -238,7 +238,8 @@ RSSI 采样：连接就绪后每 100ms 读一次 RSSI，维护 20 点窗口取**
 ## 9.2 首页一屏布局（0.6.19）
 
 - `studioHome()` 车况卡（默认 8 格 + 进度条）、一键场景与三个主操作大圆保持不变；车图区 `StudioCarView` 改为 `LinearLayout.LayoutParams(-1, 0, 1f)` + `minimumHeight = 150dp` 占满剩余高度并居中（`RefreshScrollView` 的 `isFillViewport` 使内容不满一屏时按视口高度测量，小屏则回落到最小 150dp 可滚动），不再用 `screenHeightDp - 590` 经验值。
-- 内置车图 `studio_t2.webp` / `studio_suv.webp` / `studio_suv_light.webp` 去掉透明留白（内容框外留 8px）并转 WebP；`StudioCarView` 默认胎压标签锚点按新图重新对位（仍可拖动校准）。
+- 内置车图 `studio_t2.webp` / `studio_suv.webp` / `studio_suv_light.webp` 去掉透明留白（内容框外留 8px）并转 WebP。
+- 胎压标签定位（0.6.21）：`StudioCarLayout` 提供纯几何计算——`imageRect()` 求车图 `FIT_CENTER` 后的实际显示矩形（宽高比：默认图取 drawable 固有尺寸，360 车模取 `Car360View.FRAME_WIDTH/FRAME_HEIGHT` = 960×411，自定义照片取 bitmap 尺寸），`badgeTopLeft()` 以“标签中心在车图显示矩形内的比例”定位并夹在矩形内侧留 8dp。默认锚点为四角：前左→右上、前右→右下、后左→左上、后右→左下（`DEFAULT_ANCHORS`）。拖动校准保存到 `studio_wheel_anchors_v2`（旧键作废）。
 - 快捷坞：`HomeDock.defaults()` 改为 3 项不重复入口（`page:tailgate` 尾门 / `page:sunroof` 天窗 / `page:controls` 全部控制）；`HomeDock.normalize()` 把仍是旧默认 6 项（或旧默认逗号串）的已保存数据迁移为新默认，手动改过的保留；磁贴一行 3 格（> 6 个时 4 列紧凑）；删去常驻「自定义下方按钮」行，改为长按磁贴/坞区进入 `openHomeDockEditor()`（非长按动作的磁贴长按进入编辑，危险动作保留长按执行）；底部提示仅在蓝牙会话就绪时显示。
 - 更新横幅压成单行（版本 + 大小 + 更新药丸）；充电高亮色统一为 `ui.ready`（深色 `#34D399` / 浅色 `#17A866`）。
 

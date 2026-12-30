@@ -10,9 +10,17 @@ class StudioCarView(context: Context,provider: String,vin: String,snapshot: JSON
  private val ui=UiKit(context)
  init {
   background=android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT)
-  val prefs=context.getSharedPreferences("studio_wheel_anchors",Context.MODE_PRIVATE)
+  // 0.6.20 之前的锚点是相对整个视图的比例，且裁边后的车图按 FIT_CENTER 居中后与视图比例不一致会跑位；
+  // 改为 v2 键：锚点统一按“车图实际显示矩形”存标签中心比例，旧版拖过的值作废并回到新的默认四角。
+  val prefs=context.getSharedPreferences("studio_wheel_anchors_v2",Context.MODE_PRIVATE)
   val custom=VehicleStickers.load(context,provider,vin)?.let {removeStudioBackground(it)}
-  if(custom==null && provider=="jetour" && Car360.enabled(context)) {
+  val car360=custom==null && provider=="jetour" && Car360.enabled(context)
+  val imageAspect: Float=when {
+   car360->Car360View.FRAME_WIDTH.toFloat()/Car360View.FRAME_HEIGHT
+   custom!=null->custom.width.toFloat()/custom.height.coerceAtLeast(1)
+   else->context.getDrawable(defaultImage(provider,ui.light))?.let {if(it.intrinsicWidth>0 && it.intrinsicHeight>0) it.intrinsicWidth.toFloat()/it.intrinsicHeight else 1074f/518f} ?: (1074f/518f)
+  }
+  if(car360) {
    // 捷途默认车图：本地 360° 序列帧车模，仅手动横向拖动旋转（不自动旋转）；导入自定义照片后仍显示静态照片。
    addView(Car360View(context,Car360.color(context)),LayoutParams(-1,-1))
   } else {
@@ -29,22 +37,22 @@ class StudioCarView(context: Context,provider: String,vin: String,snapshot: JSON
   }
 
   val unit=context.getSharedPreferences("appearance",Context.MODE_PRIVATE).getString("pressureUnit","bar") ?: "bar"
-  // 默认标签锚点(标签左上角占可用区域的比例)，按裁掉透明留白后的山海 T2 车图重新对位：前左/前右/后左/后右轮。
-  val anchors=listOf(.98f to .82f,.61f to .85f,.37f to .77f,.02f to .81f)
+  // 默认标签锚点：标签中心在车图显示矩形内的比例，四角布局（前左/前右/后左/后右轮）随车图缩放保持一致。
+  val anchors=StudioCarLayout.DEFAULT_ANCHORS
   val badges=mutableListOf<android.view.View>()
   val coords=mutableListOf<Pair<Float,Float>>()
   val pad=ui.dp(8).toFloat()
   val compactFont=context.resources.configuration.fontScale>1.12f
   fun layoutBadges() {
    if(width<=0 || height<=0 || badges.isEmpty()) return
+   val rect=StudioCarLayout.imageRect(width.toFloat(),height.toFloat(),imageAspect)
    val xs=FloatArray(badges.size)
    val ys=FloatArray(badges.size)
    for(i in badges.indices) {
     val b=badges[i]
-    val maxX=(width-b.width-pad*2).coerceAtLeast(0f)
-    val maxY=(height-b.height-pad*2).coerceAtLeast(0f)
-    xs[i]=pad+maxX*coords[i].first
-    ys[i]=pad+maxY*coords[i].second
+    val p=StudioCarLayout.badgeTopLeft(rect,coords[i],b.width.toFloat(),b.height.toFloat(),pad)
+    xs[i]=p.first
+    ys[i]=p.second
    }
    if(!calibrating && badges.size==4) {
     val gap=ui.dp(6).toFloat()
@@ -99,7 +107,7 @@ class StudioCarView(context: Context,provider: String,vin: String,snapshot: JSON
    if(calibrating) {var downX=0f;var downY=0f;var startX=0f;var startY=0f
     badge.setOnTouchListener {_,event->when(event.actionMasked) {
      MotionEvent.ACTION_DOWN->{parent?.requestDisallowInterceptTouchEvent(true);downX=event.rawX;downY=event.rawY;startX=badge.translationX;startY=badge.translationY;true}
-     MotionEvent.ACTION_MOVE->{x=((startX+event.rawX-downX-pad)/(width-badge.width-pad*2).coerceAtLeast(1f)).coerceIn(0f,1f);y=((startY+event.rawY-downY-pad)/(height-badge.height-pad*2).coerceAtLeast(1f)).coerceIn(0f,1f);coords[index]=x to y;layoutBadges();true}
+     MotionEvent.ACTION_MOVE->{val rect=StudioCarLayout.imageRect(width.toFloat(),height.toFloat(),imageAspect);val a=StudioCarLayout.anchorFromTopLeft(rect,startX+event.rawX-downX,startY+event.rawY-downY,badge.width.toFloat(),badge.height.toFloat());x=a.first;y=a.second;coords[index]=x to y;layoutBadges();true}
      MotionEvent.ACTION_UP->{prefs.edit().putFloat(key+":x",x).putFloat(key+":y",y).apply();parent?.requestDisallowInterceptTouchEvent(false);true}
      MotionEvent.ACTION_CANCEL->{parent?.requestDisallowInterceptTouchEvent(false);true};else->false}
     }
