@@ -29,7 +29,8 @@ class StudioCarView(context: Context,provider: String,vin: String,snapshot: JSON
   }
 
   val unit=context.getSharedPreferences("appearance",Context.MODE_PRIVATE).getString("pressureUnit","bar") ?: "bar"
-  val anchors=listOf(.76f to .14f,.66f to .86f,.08f to .14f,.08f to .86f)
+  // 默认标签锚点(标签左上角占可用区域的比例)，按裁掉透明留白后的山海 T2 车图重新对位：前左/前右/后左/后右轮。
+  val anchors=listOf(.98f to .82f,.61f to .85f,.37f to .77f,.02f to .81f)
   val badges=mutableListOf<android.view.View>()
   val coords=mutableListOf<Pair<Float,Float>>()
   val pad=ui.dp(8).toFloat()

@@ -65,4 +65,16 @@ class WidgetDesignTest {
   val other=source.copy(id=2,designCode=WidgetDesign(backgroundColor="#FFEEDD").json().toString())
   assertEquals(other.designCode,WidgetStateSync.sibling(other,source)!!.designCode)
  }
+ @Test fun w1StatusCardKeepsHeroForFourButtonsEvenWhenPlanSaysHeightIsTight() {
+  val tight=WidgetDesign.defaults("full").plan("full",4,350,200)
+  assertFalse("旧版 plan 在 4×3 的紧凑高度下会把主区判为不可显示",tight.showHero)
+  // 0.6.19：W1（未自定义）不再套用 plan.showHero 高度阈值，4 个按钮仍显示「电量 + 车图」，>6 个才收起。
+  assertFalse(WidgetDesign.dense("full",4,tight.showHero,w1=true))
+  assertTrue(WidgetDesign.w1Hero("full",4,w1=true,tight.showHero))
+  assertTrue(WidgetDesign.dense("full",7,true,w1=true))
+  assertFalse(WidgetDesign.w1Hero("full",7,w1=true,true))
+  // 自定义组件继续沿用旧阈值，2×2 卡保留主区。
+  assertTrue(WidgetDesign.dense("full",4,tight.showHero,w1=false))
+  assertTrue(WidgetDesign.w1Hero("small",0,w1=true,false))
+ }
 }

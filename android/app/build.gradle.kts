@@ -35,9 +35,11 @@ android {
         minSdk = 26
         targetSdk = 35
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 1_000_026
-        versionName = "0.6.18"
+        versionCode = 1_000_027
+        versionName = "0.6.19"
         resValue("string", "vehicle_sdk_version", bundledVehicleSDKVersion)
+        // 只保留 64 位原生库：高德 3D 地图引擎的 32 位 .so 约 6.4 MB，去掉后安装包明显变小。
+        ndk { abiFilters += listOf("arm64-v8a") }
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     // 高德 3D 地图 SDK 的 .so 体积较大：压缩打包以减小更新包下载量（安装时解压到应用目录）。
@@ -77,6 +79,9 @@ android {
 }
 dependencies {
     implementation("com.amap.api:3dmap:10.0.600")
+    // 高德搜索 SDK 9.7.1（逆地理编码）：与 3dmap 10.0.600 重复的 2 个核心类（AMapUtilCoreApi / NetProxy，签名完全一致）
+    // 已从本地 jar 中剔除，运行时使用 3dmap 自带的同名类，避免 Duplicate class。来源与处理见 app/libs/README-amap-search.md。
+    implementation(files("libs/amap-search-9.7.1-nocore.jar"))
     implementation(project(":chery-sdk"))
     implementation(project(":jetour-ble"))
     androidTestImplementation("androidx.test:runner:1.6.2")
