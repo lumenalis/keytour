@@ -54,9 +54,20 @@ data class WidgetDesign(
   /** 主区是否进入紧凑模式：W1 状态总览卡只看按钮数量（>6），自定义组件才套用旧版 plan.showHero 的高度阈值。 */
   fun dense(style: String,count: Int,showHero: Boolean,w1: Boolean): Boolean =
    style=="full" && count>0 && (count>6 || (!w1 && !showHero))
-  /** W1 是否显示「电量 + 车图」主区。 */
+  /** W1 是否显示「电量 + 车图」主区；没有按钮的纯展示卡也保留车图（2×2 除外，布局里没有大图位）。 */
   fun w1Hero(style: String,count: Int,w1: Boolean,showHero: Boolean): Boolean =
-   w1 && !dense(style,count,showHero,w1) && (style=="small" || count>0)
+   w1 && !dense(style,count,showHero,w1)
+  /**
+   * 判断外观是否仍为默认。配置页保存时会把 `WidgetDesign.defaults()` 也序列化进 designCode，
+   * 旧逻辑因此把所有在配置页保存过的小组件都当成“自定义”，永远进不了 W1 状态卡分支、看不到首页同款车图。
+   * 只要外观等于默认，或只被 `validate()` 自动收紧过按钮尺寸/字号/间距/圆角，就仍按未自定义处理。
+   */
+  fun isDefaultAppearance(design: WidgetDesign,small: Boolean): Boolean {
+   val d=defaults(if(small) "small" else "full")
+   if(design==d) return true
+   val restSame=design.copy(buttonSize=d.buttonSize,font=d.font,gap=d.gap,radius=d.radius)==d
+   return restSame && design.buttonSize in setOf("compact",d.buttonSize) && design.font<=d.font && design.gap<=d.gap && design.radius<=d.radius
+  }
   fun parse(text: String): WidgetDesign {
    if(text.isBlank()) return WidgetDesign()
    require(text.toByteArray().size<=2048)

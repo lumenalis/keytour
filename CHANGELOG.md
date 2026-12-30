@@ -2,6 +2,17 @@
 
 本项目遵循语义化版本。日期为发布或提交日期。
 
+## [0.6.22] - 2026-12-31
+
+### 修复
+- **小组件不显示车辆大图**：`WidgetConfigureActivity` 保存时总是把 `designCode` 写成非空 JSON（即使外观为默认 `WidgetDesign.defaults()`），`VehicleWidgetProvider.views()` 用 `!r.designCode.isNullOrBlank()` 判断 `customized`，于是所有在配置页保存过的小组件都被当作自定义样式，永久跳过 W1 状态总览卡分支；自定义分支隐藏 `widget_hero`，仅把 `widget_car` 画在标题旁 30×22dp 的 `widget_header_sticker` 里。新增 `WidgetDesign.isDefaultAppearance()`（默认外观，或经 `validate()` 自动收紧按钮尺寸/字号/间距/圆角后的默认外观），`backgroundOpacity==100` 且非 2×2 时仍按 W1 处理。
+- **零按钮纯展示卡没有车图**：`WidgetDesign.w1Hero()` 去掉 `style=="small" || count>0` 限制（`dense` 仅在 `style=="full" && count>0` 时为真），0 个按钮也保留「电量 + 车图」主区。
+- 已安装的旧组件无需重新添加，升级后刷新一次或打开 App 重绘即可套用。
+
+### 测试
+- `WidgetDesignTest.defaultConfiguredWidgetStillCountsAsW1StatusCard`：默认外观与收紧后的默认外观判定为默认，用户改主题/车况项/贴纸位置/背景色后不再视为默认；0 按钮时 `w1Hero` 为真。
+- 说明：本环境仍无真机/模拟器，小组件渲染结果以逻辑单测与代码路径核对。
+
 ## [0.6.21] - 2026-12-31
 
 ### 修复

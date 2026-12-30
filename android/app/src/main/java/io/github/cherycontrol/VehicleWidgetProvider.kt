@@ -41,8 +41,10 @@ open class VehicleWidgetProvider: AppWidgetProvider() {
    val valid=r!=null && (preview || (WidgetFollow.matches(r,runCatching {WidgetFollow.target(c)}.getOrNull())) && runCatching {VehicleProviders.active(c)==r.provider && WidgetStore.currentAccount(c,r.provider)==r.account}.getOrDefault(false))
    val pending=if(valid && !preview) runCatching {WidgetStore.pending(c)}.getOrNull() else null
    val style=previewStyle ?: style(c,id);val legacy=r?.layoutCode.isNullOrBlank()
-   val customized=!r?.designCode.isNullOrBlank()
-   val design=runCatching {WidgetDesign.parse(r?.designCode.orEmpty())}.getOrDefault(WidgetDesign())
+   val savedDesign=if(r?.designCode.isNullOrBlank()) null else runCatching {WidgetDesign.parse(r!!.designCode)}.getOrNull()
+   // 0.6.22：配置页保存的默认外观也写成了 designCode，旧判断导致新添加的小组件全部落入“自定义”分支、看不到 W1 车图。
+   val customized=savedDesign!=null && !(style!="small" && r!!.backgroundOpacity==100 && WidgetDesign.isDefaultAppearance(savedDesign,false))
+   val design=savedDesign ?: WidgetDesign()
    val size=previewSize ?: dimensions(c,id,style)
    var layoutError=""
    val all=try {if(legacy) WidgetCustomization.defaults(style).filter {WidgetCustomization.available(it,r?.provider ?: "chery")} else WidgetCustomization.parse(r!!.layoutCode,"full")} catch(_: Exception) {layoutError="布局码无效，请点击标题重新配置";emptyList()}

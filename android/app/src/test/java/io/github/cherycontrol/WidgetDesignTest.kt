@@ -77,4 +77,17 @@ class WidgetDesignTest {
   assertTrue(WidgetDesign.dense("full",4,tight.showHero,w1=false))
   assertTrue(WidgetDesign.w1Hero("small",0,w1=true,false))
  }
+ @Test fun defaultConfiguredWidgetStillCountsAsW1StatusCard() {
+  val saved=WidgetDesign.parse(WidgetDesign.defaults("full").json().toString())
+  assertTrue(WidgetDesign.isDefaultAppearance(saved,false))
+  // validate() 自动收紧过的默认外观（按钮变紧凑、字号/间距/圆角变小）仍视为默认。
+  assertTrue(WidgetDesign.isDefaultAppearance(saved.copy(buttonSize="compact",font=9,gap=0,radius=16),false))
+  assertFalse(WidgetDesign.isDefaultAppearance(saved.copy(theme="blue"),false))
+  assertFalse(WidgetDesign.isDefaultAppearance(saved.copy(metrics=listOf("range")),false))
+  assertFalse(WidgetDesign.isDefaultAppearance(saved.copy(stickerPosition="none"),false))
+  assertFalse(WidgetDesign.isDefaultAppearance(saved.copy(backgroundColor="#112233"),false))
+  assertTrue(WidgetDesign.isDefaultAppearance(WidgetDesign.defaults("small"),true))
+  // 没有按钮的纯展示卡也保留车图主区。
+  assertTrue(WidgetDesign.w1Hero("full",0,w1=true,false))
+ }
 }

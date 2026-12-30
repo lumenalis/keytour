@@ -227,7 +227,8 @@ RSSI 采样：连接就绪后每 100ms 读一次 RSSI，维护 20 点窗口取**
 - `WidgetCommandService` 接收按钮点击，控制类操作（开锁/空调/发动机等）需二次点击确认，防桌面误触。
 - 小组件刷新依赖账号会话；不同车型/平台只展示有状态证据的按钮（`WidgetCustomization`）。
 - 未自定义时使用「状态总览卡」布局（W1）：`widget_dynamic.xml`（4×2 / 4×3）与 `widget_dynamic_small.xml`（2×2）；背景改用 XML 渐变 `widget_background.xml`（`setImageViewResource`，不再生成 0.7–0.9 MB 位图，避免逼近 RemoteViews 1 MB 传输上限），`WidgetArtwork.chargeBar()` 绘制静态电量进度条位图（`RemoteViews` 不能运行动画），`WidgetArtwork.vehicleBitmap()` / `vehicleBitmapFromAssets()` 按 118×68dp 降采样车辆素材并内存缓存。`WidgetCustomization.defaults()` 随卡片规格给出默认按钮（完整/宽卡 4 个，小卡 2 个）。已自定义的小组件继续走原布局与样式。
-- W1 主区规则（0.6.19）：`WidgetDesign.dense(style,count,showHero,w1)` —— W1 只在按钮数 > 6 时收起「电量 + 车图」，不再套用旧版 `WidgetDesign.plan().showHero` 的高度阈值（此前 4 键 4×3 在高度 < 约 227dp 时会整块隐藏主区）；自定义组件仍沿用旧阈值。`WidgetDesign.w1Hero(...)` 决定主区可见性。W1 主区车图与首页同源：开启 360° 车模且没有自定义照片时取 `assets/car360/<Car360.color>/<DEFAULT_INDEX+1>.webp`，否则 `studio_t2`（捷途）/`studio_suv`；自定义 PNG 贴纸码优先；2×2 不放车图，仅保留「充电中」标记与电量进度条。
+- W1 主区规则（0.6.19）：`WidgetDesign.dense(style,count,showHero,w1)` —— W1 只在按钮数 > 6 时收起「电量 + 车图」，不再套用旧版 `WidgetDesign.plan().showHero` 的高度阈值（此前 4 键 4×3 在高度 < 约 227dp 时会整块隐藏主区）；自定义组件仍沿用旧阈值。`WidgetDesign.w1Hero(...)` 决定主区可见性（0.6.22 起 0 个按钮的纯展示卡也保留主区）。W1 主区车图与首页同源：开启 360° 车模且没有自定义照片时取 `assets/car360/<Car360.color>/<DEFAULT_INDEX+1>.webp`，否则 `studio_t2`（捷途）/`studio_suv`；自定义 PNG 贴纸码优先；2×2 不放车图，仅保留「充电中」标记与电量进度条。
+- W1 判定（0.6.22）：配置页保存时总会写入非空 `designCode`，因此 `customized` 改为「设计码非空且不属于默认外观」——`WidgetDesign.isDefaultAppearance()` 认定等于 `WidgetDesign.defaults()` 或仅被 `validate()` 自动收紧（`compact`、字号 ≤ 10、间距 ≤ 2、圆角 ≤ 24）的默认外观仍为 W1；同时要求 `backgroundOpacity == 100` 且非 2×2。用户改动主题、车况项、贴纸位置、背景色等则仍走自定义分支。
 - `previewLayout/initialLayout` 为对应 W1 静态预览（`vehicle_widget*.xml`）。
 
 ## 9.1 首页充电动态与轮询
