@@ -30,10 +30,37 @@ class WidgetCustomizationEditor(private val activity: Activity,parent: LinearLay
  private val message=ui.text("",12f,ui.secondary)
  private val refreshers=mutableListOf<()->Unit>()
  private val pages=List(3) {ui.column()}
+ private val modes=listOf("status" to "状态卡 · 推荐","classic" to "经典样式")
+ private val modeChips=mutableListOf<TextView>()
+ private var autoUpgradeNote: TextView?=null
  @Volatile private var importing=false
+ private fun isStatus()=(designer?.design?.mode ?: "status")!="classic"
+ private fun capNow()=if(isStatus()) WidgetDesign.statusCapacity(style) else WidgetCustomization.capacity(style)
+ private fun syncModeUi() {
+  val current=designer?.design?.mode ?: "status"
+  modeChips.forEachIndexed {i,chip->
+   val active=modes[i].first==current
+   chip.isSelected=active
+   chip.setTextColor(if(active) ui.mint else ui.secondary)
+   chip.background=ui.shape(if(active) 0xff263b2e.toInt() else ui.card,12,if(active) ui.mint else 0xff39413e.toInt())
+   chip.contentDescription="样式：${modes[i].second}${if(active) "，当前" else ""}"
+  }
+  autoUpgradeNote?.visibility=if(current=="status") View.VISIBLE else View.GONE
+ }
  init {
-  val tabs=ui.row();val titles=listOf("内容","外观","车辆与贴纸");val tabViews=mutableListOf<TextView>()
+  val tabs=ui.row();val titles=listOf("内容","外观","车辆与车图");val tabViews=mutableListOf<TextView>()
   fun showPage(page: Int) {selectedPage=page;pages.forEachIndexed {i,v->v.visibility=if(i==page) View.VISIBLE else View.GONE};tabViews.forEachIndexed {i,v->v.isSelected=i==page;v.setTextColor(if(i==page) ui.bg else ui.secondary);v.background=ui.shape(if(i==page) ui.mint else ui.card,12);v.contentDescription="${titles[i]}，${if(i==page) "当前页" else "切换分页"}"};(parent.parent as? ScrollView)?.scrollTo(0,0)}
+  // 样式模式放在最上面：状态卡（默认，主区始终保留）/ 经典样式（旧行为，手动选择）。
+  ui.label(tabsParent,"样式",12f,ui.secondary,true);ui.space(tabsParent,6)
+  val modeRow=ui.row()
+  modes.forEachIndexed {i,(key,title)->
+   val chip=widgets.chip(title,false) {if(designer?.design?.mode!=key) {designer?.setMode(key);syncModeUi();redraw();updateImage()}}
+   modeChips.add(chip)
+   modeRow.addView(chip,LinearLayout.LayoutParams(0,ui.dp(40),1f).apply {setMargins(ui.dp(2),0,ui.dp(2),0)})
+  }
+  tabsParent.addView(modeRow);ui.space(tabsParent,4)
+  val note=ui.label(tabsParent,"已自动切换为状态卡，旧的颜色、圆角与按钮参数继续沿用；经典设置仍保留在「经典样式」中。",11f,ui.secondary).apply {visibility=View.GONE}
+  autoUpgradeNote=note;ui.space(tabsParent,4)
   titles.forEachIndexed {i,title->val v=widgets.chip(title,i==selectedPage) {showPage(i)};tabViews.add(v);tabs.addView(v,LinearLayout.LayoutParams(0,ui.dp(44),1f).apply {setMargins(ui.dp(2),0,ui.dp(2),0)})};tabsParent.addView(tabs)
   pages.forEach {parent.addView(it)}
   val buttons=widgets.section(pages[0],"控制按钮","长按拖动排序，或点击右侧菜单调整。")
@@ -48,14 +75,18 @@ class WidgetCustomizationEditor(private val activity: Activity,parent: LinearLay
   refreshers.add(widgets.slider(opacity,"不透明度 %",0,100,{opacityValue},{opacityValue=it;designer?.refresh()}))
   designer=WidgetDesignEditor(activity,previewParent,pages[0],pages[1],id,old,state,{template()}) {t->
    selected.clear();selected.addAll(WidgetCustomization.parse(t.layout,"full"));opacityValue=t.opacity;stickerKind=t.sticker;pngCode=t.stickerCode
-   refreshers.forEach {it()};redraw();updateImage()
+   refreshers.forEach {it()};redraw();updateImage();syncModeUi()
   }
+  // 旧版保存过自定义外观的组件：现在默认按状态卡重绘，顶部提示一次（切到经典样式后隐藏）。
+  val oldDesign=old?.designCode?.takeIf {it.isNotBlank()}?.let {runCatching {WidgetDesign.parse(it)}.getOrNull()}
+  if(oldDesign!=null && oldDesign.mode=="status" && !WidgetDesign.isDefaultAppearance(oldDesign,style=="small")) autoUpgradeNote?.visibility=View.VISIBLE
+  syncModeUi()
   val advanced=widgets.section(pages[0],"布局码")
   advanced.addView(widgets.action("导入 / 复制布局码") {layoutCodeDialog()})
   pages[2].addView(binding)
-  val art=widgets.section(pages[2],"车辆贴纸","可使用内置图案，或导入透明 PNG。")
+  val art=widgets.section(pages[2],"车辆车图","状态卡下显示在电量右侧；经典样式下可按「外观 → 图案排版」调整位置与大小。")
   val kinds=listOf("auto","none","car","suv","custom")
-  refreshers.add(widgets.choice(art,"车辆图案",listOf("默认图案","不显示","轿车","SUV","自定义 PNG"),{kinds.indexOf(stickerKind).coerceAtLeast(0)},{stickerKind=kinds[it];updateImage();designer?.refresh()}))
+  refreshers.add(widgets.choice(art,"车辆图案",listOf("自动（跟随首页）","不显示","轿车","SUV","自定义 PNG"),{kinds.indexOf(stickerKind).coerceAtLeast(0)},{stickerKind=kinds[it];updateImage();designer?.refresh()}))
   art.addView(image,LinearLayout.LayoutParams(-1,ui.dp(72)));art.addView(message);ui.space(art,8)
   art.addView(widgets.action("从文件选择 PNG") {activity.startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/png"),904)})
   ui.space(art,8);art.addView(widgets.action("导入 / 复制贴纸码") {stickerCodeDialog()})
@@ -73,13 +104,25 @@ class WidgetCustomizationEditor(private val activity: Activity,parent: LinearLay
  fun designCode()=designer!!.validate(template().layout)
  private fun toast(text: String) {Toast.makeText(activity,text,Toast.LENGTH_LONG).show()}
  private fun addAction() {
-  if(selected.size>=WidgetCustomization.capacity(style)) {toast("当前尺寸最多 ${WidgetCustomization.capacity(style)} 个按钮");return}
+  val cap=capNow()
+  if(selected.size>=cap) {
+   if(isStatus() && style!="small") {
+    AlertDialog.Builder(activity).setTitle("状态卡最多 $cap 个按钮")
+     .setMessage("状态卡会始终显示电量、续航、进度条和车图，在 4×3 上最多放 $cap 个按钮（4×2 为 4 个）。要添加更多按钮，可切换到「经典样式」（会隐藏电量主区）。")
+     .setNegativeButton("取消",null)
+     .setPositiveButton("切到经典并继续") {_,_->designer?.setMode("classic");syncModeUi();redraw();updateImage();addAction()}
+     .show()
+   } else toast("当前尺寸最多 $cap 个按钮")
+   return
+  }
   val options=WidgetCustomization.actions.keys.filter {it !in selected && WidgetCustomization.available(it,VehicleProviders.active(activity))}
   AlertDialog.Builder(activity).setTitle("添加控制按钮").setItems(options.map {WidgetCustomization.actions.getValue(it)}.toTypedArray()) {_,index->selected.add(options[index]);redraw()}.setNegativeButton("取消",null).show()
  }
  private fun move(from: Int,to: Int) {if(from !in selected.indices || to !in selected.indices || from==to)return;val value=selected.removeAt(from);selected.add(to,value);redraw()}
  private fun redraw() {
-  designer?.refresh();count.text="${selected.size} / ${WidgetCustomization.capacity(style)} 个按钮";rows.removeAllViews()
+  designer?.refresh();val cap=capNow();val status=isStatus()
+  count.text="${selected.size} 个按钮 · 最多 $cap（${if(status) "状态卡" else "经典样式"}）"+(if(selected.size>cap) " · 超出部分不显示，请移除或切经典" else "")
+  rows.removeAllViews()
   if(selected.isEmpty()) {ui.label(rows,"暂未添加按钮，可作为纯展示组件。",12f,ui.secondary);ui.space(rows,12)}
   selected.forEachIndexed {i,key->
    val row=ui.row().apply {minimumHeight=ui.dp(52)}
@@ -104,9 +147,10 @@ class WidgetCustomizationEditor(private val activity: Activity,parent: LinearLay
   dialog.setOnShowListener {dialog.getButton(-1).setOnClickListener {val value=input.text.toString().trim();if(WidgetPngCode.decode(value)==null || WidgetStickerImage.bitmap(value)==null) input.error="贴纸码无效，请检查 PNG" else {pngCode=value;stickerKind="custom";refreshers.forEach {it()};updateImage();designer?.refresh();dialog.dismiss()}}};dialog.show()
  }
  private fun updateImage() {
+  val mode=designer?.design?.mode ?: "status"
   image.visibility=if(stickerKind=="none") View.GONE else View.VISIBLE
   if(stickerKind=="custom") {val bitmap=runCatching {WidgetStickerImage.bitmap(pngCode)}.getOrNull();image.setImageBitmap(bitmap);message.text=if(bitmap==null) "请从文件选择 PNG，或导入贴纸码" else "透明 PNG 已就绪"}
-  else {image.setImageResource(if(stickerKind=="car") R.drawable.widget_sedan else R.drawable.widget_car);message.text=if(stickerKind=="none") "已隐藏车辆图案" else "图案位置与大小可在「外观」中调整"}
+  else {image.setImageResource(if(stickerKind=="car") R.drawable.widget_sedan else R.drawable.widget_car);message.text=when {stickerKind=="none"->"已隐藏车辆图案";mode=="classic"->"图案位置与大小可在「外观」中调整";else->"状态卡自动跟随首页车图（360 车模或默认车图）；位置与大小仅在「经典样式」可调"}}
  }
  fun values(): Triple<String,String,String> {
   check(!importing) {"图片正在导入，请稍候"}

@@ -1,4 +1,4 @@
-import java.util.Properties
+﻿import java.util.Properties
 
 plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
 val releaseSigningFile = file(providers.gradleProperty("cherySigningProperties")
@@ -31,21 +31,21 @@ android {
     namespace = "io.github.cherycontrol"
     compileSdk = 35
     defaultConfig {
-        applicationId = "com.keytour.carkey" // 通用开源版包名：可与官方 App 并存安装
+        applicationId = "com.keytour.carkey" // 閫氱敤寮€婧愮増鍖呭悕锛氬彲涓庡畼鏂?App 骞跺瓨瀹夎
         minSdk = 26
         targetSdk = 35
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 1_000_030
-        versionName = "0.6.22"
+        versionCode = 1_000_031
+        versionName = "0.6.23"
         resValue("string", "vehicle_sdk_version", bundledVehicleSDKVersion)
-        // 只保留 64 位原生库：高德 3D 地图引擎的 32 位 .so 约 6.4 MB，去掉后安装包明显变小。
+        // 鍙繚鐣?64 浣嶅師鐢熷簱锛氶珮寰?3D 鍦板浘寮曟搸鐨?32 浣?.so 绾?6.4 MB锛屽幓鎺夊悗瀹夎鍖呮槑鏄惧彉灏忋€?
         ndk { abiFilters += listOf("arm64-v8a") }
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
-    // 高德 3D 地图 SDK 的 .so 体积较大：压缩打包以减小更新包下载量（安装时解压到应用目录）。
+    // 楂樺痉 3D 鍦板浘 SDK 鐨?.so 浣撶Н杈冨ぇ锛氬帇缂╂墦鍖呬互鍑忓皬鏇存柊鍖呬笅杞介噺锛堝畨瑁呮椂瑙ｅ帇鍒板簲鐢ㄧ洰褰曪級銆?
     packaging { jniLibs { useLegacyPackaging = true } }
     kotlinOptions { jvmTarget = "17" }
-    // 旧版 Ingeek 蓝牙模块已移除；HomeKey 等兼容实现来自 src/noBle
+    // 鏃х増 Ingeek 钃濈墮妯″潡宸茬Щ闄わ紱HomeKey 绛夊吋瀹瑰疄鐜版潵鑷?src/noBle
     sourceSets["main"].java.srcDir("src/noBle/java")
     sourceSets["test"].resources.srcDir("../../sdk/chery-vehicle-sdk/android/src/main/assets")
     sourceSets["test"].resources.srcDir("../../sdk/chery-vehicle-sdk/android/src/test/resources")
@@ -79,8 +79,8 @@ android {
 }
 dependencies {
     implementation("com.amap.api:3dmap:10.0.600")
-    // 高德搜索 SDK 9.7.1（逆地理编码）：与 3dmap 10.0.600 重复的 2 个核心类（AMapUtilCoreApi / NetProxy，签名完全一致）
-    // 已从本地 jar 中剔除，运行时使用 3dmap 自带的同名类，避免 Duplicate class。来源与处理见 app/libs/README-amap-search.md。
+    // 楂樺痉鎼滅储 SDK 9.7.1锛堥€嗗湴鐞嗙紪鐮侊級锛氫笌 3dmap 10.0.600 閲嶅鐨?2 涓牳蹇冪被锛圓MapUtilCoreApi / NetProxy锛岀鍚嶅畬鍏ㄤ竴鑷达級
+    // 宸蹭粠鏈湴 jar 涓墧闄わ紝杩愯鏃朵娇鐢?3dmap 鑷甫鐨勫悓鍚嶇被锛岄伩鍏?Duplicate class銆傛潵婧愪笌澶勭悊瑙?app/libs/README-amap-search.md銆?
     implementation(files("libs/amap-search-9.7.1-nocore.jar"))
     implementation(project(":chery-sdk"))
     implementation(project(":jetour-ble"))

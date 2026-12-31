@@ -1,4 +1,4 @@
-# 钥途 · KeyTour
+﻿# 钥途 · KeyTour
 
 > 面向捷途车主的**非官方开源 Android 蓝牙数字钥匙 / 车控客户端**。
 > 每位使用者登录**自己的**捷途账号，在 App 内一键从官方云端领取**自己的**本车蓝牙钥匙材料（也支持手动导入），所有凭据只保存在本人手机。
@@ -163,7 +163,7 @@ cd android
 # 产物：android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
-- 包名：`com.keytour.carkey`；版本：`0.6.22`（versionCode `1000030`，通用版）。
+- 包名：`com.keytour.carkey`；版本：`0.6.23`（versionCode `1000031`，通用版）。
 - 发布包仅打包 `arm64-v8a` 原生库（`ndk { abiFilters += listOf("arm64-v8a") }`），APK 约 22 MB。
 - 正式签名：使用你自己的 keystore，不要把 `*.jks / *.p12 / signing.properties` 提交到仓库（`.gitignore` 已忽略）。
 - 公开发行包请使用 release 构建（`./gradlew :app:assembleRelease`，`android:debuggable=false`）；`assembleDebug` 产物仅用于本地调试，请勿对外分发。

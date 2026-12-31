@@ -7,9 +7,11 @@ import org.json.JSONArray
 data class WidgetDesign(
  val columns: Int=0,val font: Int=10,val gap: Int=2,val radius: Int=24,
  val theme: String="forest",val buttonOpacity: Int=100,val buttonSize: String="compact",
- val metrics: List<String> = emptyList(),val stickerPosition: String="auto",val stickerScale: Int=100,val backgroundColor: String=""
+ val metrics: List<String> = emptyList(),val stickerPosition: String="auto",val stickerScale: Int=100,val backgroundColor: String="",
+ /** 渲染模式：status = 状态卡（默认，主区始终显示，外观只换皮）；classic = 经典样式（旧行为，作为手动可选项保留）。 */
+ val mode: String="status"
 ) {
- fun json()=JSONObject().put("columns",columns).put("font",font).put("gap",gap).put("radius",radius).put("theme",theme).put("buttonOpacity",buttonOpacity).put("buttonSize",buttonSize).put("metrics",JSONArray(metrics)).put("stickerPosition",stickerPosition).put("stickerScale",stickerScale).apply {if(backgroundColor.isNotEmpty()) put("backgroundColor",backgroundColor.uppercase())}
+ fun json()=JSONObject().put("columns",columns).put("font",font).put("gap",gap).put("radius",radius).put("theme",theme).put("buttonOpacity",buttonOpacity).put("buttonSize",buttonSize).put("metrics",JSONArray(metrics)).put("stickerPosition",stickerPosition).put("stickerScale",stickerScale).apply {if(mode!="status") put("mode",mode);if(backgroundColor.isNotEmpty()) put("backgroundColor",backgroundColor.uppercase())}
  fun backgroundRGB(): Int=if(backgroundColor.isEmpty()) colors.getValue(theme) else (0xff000000L or backgroundColor.removePrefix("#").toLong(16)).toInt()
  private fun luminance(rgb: Int): Double {
   fun linear(v: Int): Double {val c=v/255.0;return if(c<=.04045) c/12.92 else Math.pow((c+.055)/1.055,2.4)}
@@ -25,11 +27,38 @@ data class WidgetDesign(
   require(backgroundColor.isEmpty() || Regex("#[0-9a-fA-F]{6}").matches(backgroundColor)) {"背景颜色请使用 #RRGGBB"}
   require(columns in 0..4 && font in 9..14 && gap in 0..8 && radius in 0..28 && buttonOpacity in 0..100)
   require(theme in colors && buttonSize in setOf("compact","normal","large") && stickerPosition in setOf("auto","header","above","below","none") && stickerScale in 50..100)
-  require(metrics.size<=3 && metrics.distinct().size==metrics.size && metrics.all {it in metricTitles});return this
+  require(metrics.size<=3 && metrics.distinct().size==metrics.size && metrics.all {it in metricTitles})
+  require(mode in setOf("status","classic"));return this
  }
  fun rowHeight(): Int {
   val needed=when(buttonSize) {"compact"->maxOf(36,font+12);"normal"->maxOf(48,font+34);else->maxOf(64,font+48)}+gap*2
   return listOf(40,48,56,64,72,80).first {it>=needed}
+ }
+ /** 状态卡皮肤下的按钮行高：与旧版默认行高 36dp 衔接，字号/间距变化时按可用行高取桶。 */
+ fun statusRowHeight(): Int {
+  val base=when(buttonSize) {"compact"->36+(font-10).coerceAtLeast(0)*2;"normal"->44+(font-10).coerceAtLeast(0)*2;else->60+(font-10).coerceAtLeast(0)*2}
+  val wanted=base+gap*2
+  return listOf(28,36,40,48,56,64,72,80).firstOrNull {it>=wanted} ?: 80
+ }
+ /** 按钮几何是否仍等同默认（或仅被 validate 收紧过）：是则状态卡沿用紧凑行高，避免只改颜色时按钮突然变高。 */
+ fun buttonLookDefault(style: String): Boolean {
+  val d=defaults(style)
+  return (buttonSize==d.buttonSize || (buttonSize=="compact" && font<=d.font && gap<=d.gap)) && font<=d.font && gap<=d.gap
+ }
+ /** 状态卡下（始终保留电量主区与车图）当前尺寸能否放下这些按钮。 */
+ fun statusFits(style: String,count: Int,width: Int,height: Int): Boolean {
+  if(count<=0) return true
+  if(count>statusCapacity(style)) return false
+  if(style=="small") {
+   val cols=WidgetCustomization.columns(count,"small")
+   val rows=(count+cols-1)/cols
+   return height>=94+rows*32
+  }
+  val rowH=if(buttonLookDefault(style)) 36 else statusRowHeight()
+  val cols=if(columns==0) WidgetCustomization.columns(count,style) else columns.coerceIn(1,4)
+  val rows=(count+cols-1)/cols
+  val reserve=24+19+2+82+24+(if(style=="full" && metrics.isNotEmpty()) 13 else 0)
+  return height>=reserve+rows*(rowH+4)
  }
  fun plan(style: String,count: Int,width: Int,height: Int): WidgetPlan {
   val maxColumns=if(style=="small") 2 else 4
@@ -51,6 +80,8 @@ data class WidgetDesign(
   val colors=linkedMapOf("forest" to 0xff141e1c.toInt(),"slate" to 0xff222936.toInt(),"blue" to 0xff14263d.toInt(),"warm" to 0xff35271e.toInt())
   val metricTitles=linkedMapOf("range" to "续航","oil" to "油量","battery" to "电量","lock" to "车锁","air" to "空调","engine" to "发动机")
   fun defaults(style: String)=WidgetDesign(buttonSize=if(style=="small") "compact" else "normal")
+  /** 状态卡模式最多保留的按钮数：4×3 保留主区最多 6 个，4×2 与 2×2 最多 4 个。 */
+  fun statusCapacity(style: String)=when(style) {"small"->4;"wide"->4;else->6}
   /** 主区是否进入紧凑模式：W1 状态总览卡只看按钮数量（>6），自定义组件才套用旧版 plan.showHero 的高度阈值。 */
   fun dense(style: String,count: Int,showHero: Boolean,w1: Boolean): Boolean =
    style=="full" && count>0 && (count>6 || (!w1 && !showHero))
@@ -64,16 +95,17 @@ data class WidgetDesign(
    */
   fun isDefaultAppearance(design: WidgetDesign,small: Boolean): Boolean {
    val d=defaults(if(small) "small" else "full")
-   if(design==d) return true
-   val restSame=design.copy(buttonSize=d.buttonSize,font=d.font,gap=d.gap,radius=d.radius)==d
-   return restSame && design.buttonSize in setOf("compact",d.buttonSize) && design.font<=d.font && design.gap<=d.gap && design.radius<=d.radius
+   val base=design.copy(mode="status")
+   if(base==d) return true
+   val restSame=base.copy(buttonSize=d.buttonSize,font=d.font,gap=d.gap,radius=d.radius)==d
+   return restSame && base.buttonSize in setOf("compact",d.buttonSize) && base.font<=d.font && base.gap<=d.gap && base.radius<=d.radius
   }
   fun parse(text: String): WidgetDesign {
    if(text.isBlank()) return WidgetDesign()
    require(text.toByteArray().size<=2048)
-   val j=JSONObject(text);require(j.keys().asSequence().all {it in setOf("columns","font","gap","radius","theme","buttonOpacity","buttonSize","metrics","stickerPosition","stickerScale","backgroundColor")})
+   val j=JSONObject(text);require(j.keys().asSequence().all {it in setOf("columns","font","gap","radius","theme","buttonOpacity","buttonSize","metrics","stickerPosition","stickerScale","backgroundColor","mode")})
    val metrics=j.optJSONArray("metrics") ?: JSONArray()
-   return WidgetDesign(j.optInt("columns"),j.optInt("font",10),j.optInt("gap",2),j.optInt("radius",24),j.optString("theme","forest"),j.optInt("buttonOpacity",100),j.optString("buttonSize","compact"),(0 until metrics.length()).map {metrics.getString(it)},j.optString("stickerPosition","auto"),j.optInt("stickerScale",100),if(j.has("backgroundColor")) j.getString("backgroundColor").uppercase() else "").validate()
+   return WidgetDesign(j.optInt("columns"),j.optInt("font",10),j.optInt("gap",2),j.optInt("radius",24),j.optString("theme","forest"),j.optInt("buttonOpacity",100),j.optString("buttonSize","compact"),(0 until metrics.length()).map {metrics.getString(it)},j.optString("stickerPosition","auto"),j.optInt("stickerScale",100),if(j.has("backgroundColor")) j.getString("backgroundColor").uppercase() else "",j.optString("mode","status")).validate()
   }
   fun metric(key: String,snapshot: JSONObject): String {
    fun number(field: String): String=snapshot.optString(field).takeIf {it.toDoubleOrNull()?.let {n->n.isFinite() && n>=0}==true} ?: "—"

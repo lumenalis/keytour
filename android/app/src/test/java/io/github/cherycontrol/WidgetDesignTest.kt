@@ -90,4 +90,44 @@ class WidgetDesignTest {
   // 没有按钮的纯展示卡也保留车图主区。
   assertTrue(WidgetDesign.w1Hero("full",0,w1=true,false))
  }
+ @Test fun widgetModeDefaultsToStatusAndClassicOptInRoundTrips() {
+  val def=WidgetDesign.defaults("full")
+  assertEquals("status",def.mode)
+  assertFalse(def.json().has("mode"))
+  val parsed=WidgetDesign.parse(def.json().toString())
+  assertEquals("status",parsed.mode)
+  val classic=def.copy(mode="classic")
+  assertTrue(classic.json().has("mode"))
+  assertEquals(classic,WidgetDesign.parse(classic.json().toString()))
+  assertTrue(WidgetDesign.isDefaultAppearance(classic,false))
+  assertThrows(IllegalArgumentException::class.java) {WidgetDesign.parse("""{"mode":"fancy"}""")}
+  assertThrows(IllegalArgumentException::class.java) {WidgetDesign(mode="fancy").validate()}
+  // 旧数据没有 mode 字段时按状态卡处理，避免升级后回退成经典样式。
+  assertEquals("status",WidgetDesign.parse("""{"theme":"blue"}""").mode)
+ }
+ @Test fun statusCardCapacityAndFitsRespectModeRules() {
+  assertEquals(4,WidgetDesign.statusCapacity("small"))
+  assertEquals(4,WidgetDesign.statusCapacity("wide"))
+  assertEquals(6,WidgetDesign.statusCapacity("full"))
+  val full=WidgetDesign.defaults("full")
+  assertTrue(full.buttonLookDefault("full"))
+  assertTrue(full.copy(theme="blue").buttonLookDefault("full"))
+  assertTrue(full.copy(buttonSize="compact",font=9,gap=0).buttonLookDefault("full"))
+  assertFalse(full.copy(font=12).buttonLookDefault("full"))
+  assertFalse(full.copy(gap=4).buttonLookDefault("full"))
+  assertTrue(full.statusFits("full",4,350,320))
+  assertFalse(full.statusFits("full",4,350,170))
+  assertFalse("超过状态卡上限，无论尺寸多高都放不下",full.statusFits("full",7,350,600))
+  // 经典样式继续走旧 plan 规则，可以由 14 项上限容纳 7 个按钮。
+  assertTrue(full.copy(mode="classic").plan("full",7,350,600).fits)
+  // 状态卡下加车况行会占高度，极小尺寸判为放不下。
+  assertFalse(full.copy(metrics=listOf("range")).statusFits("full",6,350,232))
+  assertTrue(full.copy(metrics=listOf("range")).statusFits("full",6,350,260))
+  // 小尺寸 2×2：4 个按钮两行，需要 94 + 2*32 = 158。
+  val small=WidgetDesign.defaults("small")
+  assertTrue(small.statusFits("small",4,170,170))
+  assertFalse(small.statusFits("small",4,120,140))
+  assertTrue(small.statusFits("small",0,120,90))
+  assertTrue(full.statusFits("full",0,350,100))
+ }
 }

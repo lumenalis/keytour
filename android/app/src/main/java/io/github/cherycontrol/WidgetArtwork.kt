@@ -91,9 +91,18 @@ object WidgetArtwork {
  }
 
  /** Render at the final aspect ratio so rounded corners and outlines never stretch. */
- fun rounded(width: Int,height: Int,radius: Int,fill: Int,border: Int?=null,stroke: Float=1f): Bitmap {
-  val scale=minOf(2f,960f/maxOf(width,height).coerceAtLeast(1))
-  val w=(width*scale).toInt().coerceAtLeast(1);val h=(height*scale).toInt().coerceAtLeast(1)
+ fun rounded(width: Int,height: Int,radius: Int,fill: Int,border: Int?=null,stroke: Float=1f): Bitmap =
+  roundedScaled(width,height,radius,fill,border,stroke,minOf(2f,960f/maxOf(width,height).coerceAtLeast(1)))
+
+ /**
+  * 状态卡换肤用：长边不超过 [maxDim] 像素的圆角位图。
+  * 状态卡同时包含车图、电量进度条和按钮磁贴，背景/磁贴必须保持小体积，避免叠加后超过 RemoteViews 传输上限而丢图。
+  */
+ fun bounded(width: Int,height: Int,radius: Int,fill: Int,border: Int?=null,stroke: Float=1f,maxDim: Float=200f): Bitmap =
+  roundedScaled(width,height,radius,fill,border,stroke,minOf(2f,maxDim/maxOf(width,height).coerceAtLeast(1)).coerceAtLeast(.2f))
+
+ private fun roundedScaled(width: Int,height: Int,radius: Int,fill: Int,border: Int?,stroke: Float,scale: Float): Bitmap {
+  val w=(width*scale).toInt().coerceAtLeast(2);val h=(height*scale).toInt().coerceAtLeast(2)
   val bitmap=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);val canvas=Canvas(bitmap)
   val inset=if(border==null) 0f else stroke*scale/2
   val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply {color=fill}

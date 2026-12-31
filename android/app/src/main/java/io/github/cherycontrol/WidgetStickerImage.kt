@@ -23,4 +23,29 @@ object WidgetStickerImage {
   } finally {original.recycle()}
  }
  fun bitmap(code: String): Bitmap?=WidgetPngCode.decode(code)?.let {BitmapFactory.decodeByteArray(it,0,it.size)}
+ /**
+  * 小组件主区用的自定义 PNG：按 2× 目标尺寸降采样并缓存（约 236×136 像素），
+  * 避免 1024×1024 原图进入 RemoteViews 后超过传输上限导致整张卡片更新失败。
+  */
+ private val widgetCache=HashMap<String,Bitmap>()
+ fun widgetBitmap(code: String,maxWidthDp: Int,maxHeightDp: Int): Bitmap? {
+  val bytes=WidgetPngCode.decode(code) ?: return null
+  val key="$maxWidthDp/$maxHeightDp/${bytes.size}/${code.hashCode()}"
+  synchronized(widgetCache) {widgetCache[key]?.let {if(!it.isRecycled) return it}}
+  return runCatching {
+   val bounds=BitmapFactory.Options().apply {inJustDecodeBounds=true}
+   BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds)
+   val targetW=(maxWidthDp*2).coerceAtLeast(1);val targetH=(maxHeightDp*2).coerceAtLeast(1)
+   var sample=1
+   while(bounds.outWidth>0 && bounds.outHeight>0 && bounds.outWidth/(sample*2)>=targetW && bounds.outHeight/(sample*2)>=targetH) sample*=2
+   val decoded=BitmapFactory.decodeByteArray(bytes,0,bytes.size,BitmapFactory.Options().apply {inSampleSize=sample;inScaled=false}) ?: return null
+   val ratio=minOf(targetW.toFloat()/decoded.width,targetH.toFloat()/decoded.height,1f)
+   val outW=(decoded.width*ratio).toInt().coerceAtLeast(1);val outH=(decoded.height*ratio).toInt().coerceAtLeast(1)
+   val out=Bitmap.createBitmap(outW,outH,Bitmap.Config.ARGB_8888)
+   Canvas(out).drawBitmap(decoded,null,android.graphics.Rect(0,0,outW,outH),Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+   decoded.recycle()
+   synchronized(widgetCache) {if(widgetCache.size>6) widgetCache.clear();widgetCache[key]=out}
+   out
+  }.getOrNull()
+ }
 }

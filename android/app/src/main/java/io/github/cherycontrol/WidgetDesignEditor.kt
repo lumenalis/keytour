@@ -78,7 +78,7 @@ class WidgetDesignEditor(private val activity: Activity,previewParent: LinearLay
   ui.space(previewParent,6);previewParent.addView(warning)
   refreshers.add {sizeRow.visibility=if(collapsed || compactWindow) View.GONE else View.VISIBLE;preview.visibility=if(collapsed || compactWindow) View.GONE else View.VISIBLE;warning.visibility=if(collapsed || compactWindow) View.GONE else View.VISIBLE}
 
-  val metrics=widgets.section(contentParent,"车况信息","最多选择 3 项；不选择时隐藏车况区。")
+  val metrics=widgets.section(contentParent,"车况信息","最多选择 3 项；状态卡下显示为续航下方的附加小字行，经典样式下替换主区车况。")
   val metricButtons=mutableMapOf<String,TextView>()
   WidgetDesign.metricTitles.entries.toList().chunked(3).forEach {items->
    val row=ui.row()
@@ -113,15 +113,21 @@ class WidgetDesignEditor(private val activity: Activity,previewParent: LinearLay
   val text=widgets.section(appearanceParent,"文字与间距")
   slider(text,"按钮字号",9,14,{design.font},{design=design.copy(font=it)})
   slider(text,"按钮间距",0,8,{design.gap},{design=design.copy(gap=it)})
-  val picture=widgets.section(appearanceParent,"图案排版","车辆图案和 PNG 在「车辆与贴纸」中选择。")
+  // 图案位置/大小只在「经典样式」生效；状态卡由「车辆与车图」的车图来源决定，主区位置固定，避免一改就隐藏主区。
+  val pictureHost=ui.column();appearanceParent.addView(pictureHost)
+  val picture=widgets.section(pictureHost,"图案排版","仅「经典样式」使用：车辆图案和 PNG 在「车辆与车图」中选择。")
   select(picture,"图案位置",listOf("auto","header","above","below","none"),listOf("自动","标题旁","按钮上方","按钮下方","隐藏"),{design.stickerPosition},{design=design.copy(stickerPosition=it)})
   slider(picture,"图案大小 %",50,100,{design.stickerScale},{design=design.copy(stickerScale=it)})
+  refreshers.add {pictureHost.visibility=if(design.mode=="classic") View.VISIBLE else View.GONE}
+  ui.space(pictureHost,0)
   ui.space(appearanceParent,12);ui.label(appearanceParent,"操作确认、执行进度和失败提示始终保留。",12f,ui.secondary)
   refreshers.forEach {it()};refresh()
  }
  private fun toast(s: String) {Toast.makeText(activity,s,Toast.LENGTH_LONG).show()}
  private fun saved()=runCatching {JSONObject(templates.getString("saved","{}")!!)}.getOrDefault(JSONObject())
  private fun apply(template: WidgetTemplate) {template.validate();design=template.design;applyTemplate(template);refreshers.forEach {it()};refresh()}
+ /** 切换样式模式：状态卡（默认，外观只换皮）或经典样式（旧行为）。 */
+ fun setMode(value: String) {if(design.mode==value) return;design=design.copy(mode=value);refreshers.forEach {it()};refresh()}
  fun refresh() {handler.removeCallbacks(update);handler.postDelayed(update,100)}
  private fun size()=if(previewStyle==actualStyle) VehicleWidgetProvider.dimensions(activity,id,actualStyle) else (if(previewStyle=="small") 170 else 350) to (if(previewStyle=="full") 300 else 220)
  private fun record(t: WidgetTemplate)=WidgetRecord(id,"preview","preview","LVTDEMA1234567890","我的爱车 · 预览","preview",snapshot=JSONObject().put("mileageSurplus",528).put("oilSurplus",76).put("electricitySurplus",68).put("doorLock","0").put("airState","1").put("engineState","0"),status="示意车况 · 不执行控制",layoutCode=t.layout,sticker=t.sticker,stickerCode=t.stickerCode,backgroundOpacity=t.opacity,designCode=t.design.json().toString())
@@ -137,9 +143,17 @@ class WidgetDesignEditor(private val activity: Activity,previewParent: LinearLay
  private fun refreshNow() {
   if(activity.isDestroyed) return
   try {
-   val t=current().copy(design=previewDesign());val size=size();val values=WidgetCustomization.parse(t.layout,"full");val plan=design.plan(previewStyle,values.size,size.first,size.second)
-   warning.text=if(!plan.fits) "当前尺寸放不下，请减项或调整按钮大小" else if(plan.adjusted) "已自动减少每行数量，避免挤压" else "示意车况 · 点按预览可放大"
-   warning.setTextColor(if(plan.fits) ui.secondary else ui.orange)
+   val t=current().copy(design=previewDesign());val size=size();val values=WidgetCustomization.parse(t.layout,"full");val status=design.mode!="classic";val plan=design.plan(previewStyle,values.size,size.first,size.second)
+   val cap=WidgetDesign.statusCapacity(previewStyle)
+   val (text,bad)=when {
+    status && values.size>cap -> "状态卡下此尺寸最多 $cap 个按钮，请切到「经典样式」或减少按钮" to true
+    status && !design.statusFits(previewStyle,values.size,size.first,size.second) -> "当前尺寸放不下，请减少按钮或调小字号/间距" to true
+    !status && !plan.fits -> "当前尺寸放不下，请减项或调整按钮大小" to true
+    !status && plan.adjusted -> "已自动减少每行数量，避免挤压" to false
+    else -> "示意车况 · 点按预览可放大" to false
+   }
+   warning.text=text
+   warning.setTextColor(if(!bad) ui.secondary else ui.orange)
    if(!collapsed && !compactWindow) draw(preview)
   } catch(e: Exception) {warning.text="请检查配置："+(e.message ?: "预览不可用")}
  }
@@ -150,11 +164,15 @@ class WidgetDesignEditor(private val activity: Activity,previewParent: LinearLay
  }
  fun validate(layout: String): String {
   val values=WidgetCustomization.parse(layout,actualStyle);val size=VehicleWidgetProvider.dimensions(activity,id,actualStyle)
-  fun fits(d: WidgetDesign)=d.plan(actualStyle,values.size,size.first,size.second).fits
-  // 尺寸偏紧时自动收紧按钮样式，而不是直接拒绝保存；仍放不下时由组件显示「仅显示前 n/m 项」提示，用户可拉大组件或减少按钮。
+  fun fits(d: WidgetDesign)=if(d.mode=="classic") d.plan(actualStyle,values.size,size.first,size.second).fits else d.statusFits(actualStyle,values.size,size.first,size.second)
+  // 尺寸偏紧时自动收紧按钮样式，而不是直接拒绝保存；仍放不下时由组件提示用户，可拉大组件或减少按钮。
+  // 状态卡下按钮数量超过上限时无法靠收紧样式解决，保持原样让用户自行移除或切到经典样式。
   var candidate=design
-  if(!fits(candidate)) candidate=candidate.copy(buttonSize="compact",font=minOf(candidate.font,10),gap=minOf(candidate.gap,1))
-  if(!fits(candidate)) candidate=candidate.copy(font=9,gap=0,radius=minOf(candidate.radius,16))
+  val overCap=candidate.mode!="classic" && values.size>WidgetDesign.statusCapacity(actualStyle)
+  if(!overCap) {
+   if(!fits(candidate)) candidate=candidate.copy(buttonSize="compact",font=minOf(candidate.font,10),gap=minOf(candidate.gap,1))
+   if(!fits(candidate)) candidate=candidate.copy(font=9,gap=0,radius=minOf(candidate.radius,16))
+  }
   design=candidate
   return candidate.validate().json().toString()
  }

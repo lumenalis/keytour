@@ -2,6 +2,19 @@
 
 本项目遵循语义化版本。日期为发布或提交日期。
 
+## [0.6.23] - 2026-12-31
+
+### 新增 / 改进
+- **桌面小组件默认「状态卡」**：`WidgetDesign` 新增 `mode`（`status` 默认 / `classic` 保留旧行为）。`status` 下主区固定显示「电量 + 综合续航 + 进度条 + 车图」，换肤只改颜色/圆角/按钮，不再因外观改动导致主区被隐藏；车况项改为续航下方的一行附加小字；图案位置与大小仅属于 `classic`。新增 `statusCapacity()` / `statusRowHeight()` / `buttonLookDefault()` / `statusFits()`。
+- **整卡点按进 App + 编辑齿轮**：`VehicleWidgetProvider` 为根布局与标题设置指向 `MainActivity`（`studioTab=home`）的 PendingIntent；头部新增 `widget_edit` 小齿轮才进入 `WidgetConfigureActivity`。`MainActivity` 新增 `onNewIntent` 与 `onCreate` 的 `studioTab` extra 支持（状态恢复优先）。`widget_dynamic.xml` / `widget_dynamic_small.xml` 增加 `widget_root` 与 `widget_edit`（新 `widget_ic_edit.xml`）。
+- **小组件渲染重写**：`statusCard = design.mode != "classic"`；状态卡走 `WidgetArtwork.bounded` 圆角/背景与 `design.legible()` 文字色（图标用 `tinted()` 生成 48×48 位图）；车图优先自定义 PNG（新增 `WidgetStickerImage.widgetBitmap(code,118,68)` 降采样缓存）、其次当前 360 车模帧、最后默认山海 T2/SUV；经典样式分支保留旧逻辑。
+- **底部导航**：「车辆」改为「车控」，空车库标题同步。
+- **「我的」重排去重**：新增账号卡片（账号、绑定车辆数、当前车辆与尾号、车辆别名、车辆服务说明）；「显示与首页」收纳外观与显示（深浅模式 + 主题色/胎压单位入口）、车辆图片、首页按钮、胎压位置、桌面小组件、桌面快捷操作、小组件后台刷新；「我的」仅保留「地图与位置」一个入口；「交互」含车控前确认与快捷触发方式（改为多选对话框）；「应用」含版本与更新、操作引导、诊断与日志、开源仓库外链；蓝牙数字钥匙/充电停充只保留在「车控」页。
+- **「地图与位置」单面板**：`MapKeyUi.show()` 重写为一个面板同时管理 ① 高德 Key（状态卡、包名/SHA-1 复制、3 步申请说明、保存/验证、清除本机 Key）与 ② 首页地址解析开关（无 Key 置灰并说明），保留 `onChange` 回调与对话框圆角背景。
+
+### 测试
+- 新增 `WidgetDesignTest` 用例覆盖 `mode` 解析/序列化/校验、`statusCapacity`、`statusRowHeight`、`buttonLookDefault`、`statusFits`（各尺寸与超限）与 `classic` 模式判定。
+
 ## [0.6.22] - 2026-12-31
 
 ### 修复
