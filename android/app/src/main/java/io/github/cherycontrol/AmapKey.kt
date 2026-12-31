@@ -72,7 +72,7 @@ object AmapKey {
 
     private const val GEOCODE_CONSENT = "geocode_v1"
 
-    /** 供设置页展示：当前安装包签名证书 SHA-1（用于在高德开放平台绑定 Android Key）。 */
+    /** 供设置页展示与复制：当前安装包签名证书 SHA-1，按高德开放平台要求输出大写、冒号分隔（如 1A:3A:38:…）。 */
     @Suppress("DEPRECATION")
     fun signingSha1(c: Context): String = runCatching {
         val pm = c.packageManager
@@ -82,6 +82,6 @@ object AmapKey {
         } else {
             pm.getPackageInfo(c.packageName, PackageManager.GET_SIGNATURES).signatures?.firstOrNull()?.toByteArray()
         } ?: return@runCatching ""
-        MessageDigest.getInstance("SHA-1").digest(bytes).joinToString("") { "%02x".format(it) }
+        MessageDigest.getInstance("SHA-1").digest(bytes).joinToString(":") { "%02X".format(it) }
     }.getOrDefault("")
 }

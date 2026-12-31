@@ -53,7 +53,7 @@ object MapKeyUi {
             runCatching { cm?.setPrimaryClip(ClipData.newPlainText(label, value)) }
             Toast.makeText(activity, "已复制$label", Toast.LENGTH_SHORT).show()
         }
-        fun copyRow(label: String, value: String) {
+        fun copyRow(label: String, value: String, wrap: Boolean = false) {
             val row = ui.row().apply {
                 background = ui.shape(ui.tileSurface, 12, ui.border)
                 setPadding(ui.dp(12), ui.dp(9), ui.dp(8), ui.dp(9))
@@ -61,7 +61,9 @@ object MapKeyUi {
             ui.label(row, label, 11.5f, ui.secondary)
             ui.gap(row, 8)
             // ui.text 不挂载父容器，交给 ui.weighted 以 weight=1 添加。
-            ui.weighted(row, ui.text(value, 11.5f, ui.white, true).apply { maxLines = 1; isSingleLine = true })
+            ui.weighted(row, ui.text(value, if (wrap) 10.5f else 11.5f, ui.white, true).apply {
+                if (wrap) { maxLines = 2; isSingleLine = false } else { maxLines = 1; isSingleLine = true }
+            })
             val cp = ui.text("复制", 12f, ui.mint, true).apply {
                 setPadding(ui.dp(10), ui.dp(5), ui.dp(6), ui.dp(5))
                 ui.interactive(this, true) { copy(value, label) }
@@ -72,8 +74,10 @@ object MapKeyUi {
         val pkg = activity.packageName
         copyRow("包名", pkg)
         val sha1 = AmapKey.signingSha1(activity)
-        if (sha1.isNotBlank()) copyRow("SHA-1", sha1)
+        if (sha1.isNotBlank()) copyRow("SHA-1", sha1, wrap = true)
         ui.space(body, 4)
+        ui.label(body, "签名 SHA-1 已按高德要求的大写、冒号分隔格式给出（如 1A:3A:38:…），点「复制」后直接粘贴到高德即可；高德若要求「发布版安全码 SHA1」也填这一串。", 11f, ui.secondary)
+        ui.space(body, 8)
 
         val input = EditText(activity).apply {
             hint = "粘贴高德 Android Key"
@@ -212,7 +216,7 @@ object MapKeyUi {
         body.addView(linkRow); ui.space(body, 4)
 
         ui.label(guide, "1. 打开高德开放平台（console.amap.com）→ 控制台 → 应用管理 → 我的应用，新建应用并添加 Key，平台选择「Android 平台」。", 11.5f, ui.secondary); ui.space(guide, 5)
-        ui.label(guide, "2. 按提示填写上面的包名与签名 SHA-1（可点「复制」），提交后复制生成的 Key。", 11.5f, ui.secondary); ui.space(guide, 5)
+        ui.label(guide, "2. 按提示填写上面的包名与签名 SHA-1（已带冒号，点「复制」直接粘贴），提交后复制生成的 Key。", 11.5f, ui.secondary); ui.space(guide, 5)
         ui.label(guide, "3. 粘贴到上面的输入框，点「保存并启用」；再点「验证 Key」确认可用。", 11.5f, ui.secondary)
         body.addView(guide); ui.space(body, 4)
 

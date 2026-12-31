@@ -1,4 +1,4 @@
-# 构建指南
+﻿# 构建指南
 
 ## 1. 环境要求
 
@@ -49,7 +49,7 @@ gradlew.bat :jetour-ble:testDebugUnitTest :app:testDebugUnitTest :app:assembleDe
 
 ### 4.1 高德 Key（均为可选）
 
-**车辆位置地图（原生 3D 矢量地图）与首页地址解析**：在高德开放平台创建「Android 平台」Key，绑定包名 `com.keytour.carkey` 与本应用签名证书的 SHA-1（当前发布签名证书 SHA-1 为 `1a3a380828e0e6314cc031bca13360a3a8c694b4`，用 `keytool` 或 `apksigner verify --print-certs` 可自行核对）。
+**车辆位置地图（原生 3D 矢量地图）与首页地址解析**：在高德开放平台创建「Android 平台」Key，绑定包名 `com.keytour.carkey` 与本应用签名证书的 SHA-1（当前发布签名证书 SHA-1 为 `1A:3A:38:08:28:E0:31:4C:C0:31:BC:A1:33:60:A3:A8:C6:94:B4`，即无冒号小写 `1a3a380828e0e6314cc031bca13360a3a8c694b4`；App 内「地图与位置」显示/复制的就是高德要求的带冒号大写格式，也可用 `keytool` 或 `apksigner verify --print-certs` 自行核对）。
 
 推荐方式（0.6.19 起）：**直接在 App 内填写**——「我的 → 设置与账号 → 地图与位置 → 高德地图 Key」，面板会显示包名与签名 SHA-1 并可复制，保存后运行时生效（`MapsInitializer.setApiKey` + `ServiceSettings.setApiKey`），无需重新打包；地址解析需另开「首页地址解析」开关。Key 只存在本机，不出现在仓库或日志里。
 
