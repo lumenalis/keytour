@@ -35,8 +35,8 @@ android {
         minSdk = 26
         targetSdk = 35
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 1_000_032
-        versionName = "0.6.24"
+        versionCode = 1_000_033
+        versionName = "0.6.25"
         resValue("string", "vehicle_sdk_version", bundledVehicleSDKVersion)
         // 鍙繚鐣?64 浣嶅師鐢熷簱锛氶珮寰?3D 鍦板浘寮曟搸鐨?32 浣?.so 绾?6.4 MB锛屽幓鎺夊悗瀹夎鍖呮槑鏄惧彉灏忋€?
         ndk { abiFilters += listOf("arm64-v8a") }

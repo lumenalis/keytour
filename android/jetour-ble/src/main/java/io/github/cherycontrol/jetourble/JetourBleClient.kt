@@ -851,7 +851,8 @@ class JetourBleClient(
                 val receipt = waitReceipt(receiptCmd, 5000)
                 if (receipt != null) {
                     log("✓ $name 回执 63 08 ${"%02x".format(receiptCmd)} ${"%02x".format(receipt.status)}")
-                    return (receipt.status == 1) to if (receipt.status == 1) "回执成功" else "回执异常（status=0x%02x）".format(receipt.status)
+                    val tail = CommandFailure.receiptText(receipt.status)?.let { "，$it" } ?: ""
+                    return (receipt.status == 1) to if (receipt.status == 1) "回执成功" else "回执异常（status=0x%02x$tail）".format(receipt.status)
                 }
                 lastDetail = "未等到 0x63 回执"
                 log("⚠ $name C_Ack 100 但未等到 0x63 回执，换下一 g 重试")

@@ -38,8 +38,20 @@ class CloudLockFallbackTest {
     @Test fun waitsWhileActivelyReconnectingButNotForever() {
         assertTrue(CloudLockFallback.shouldWait("HANDSHAKING", 0))
         assertTrue(CloudLockFallback.shouldWait("CONNECTING", 1))
-        assertFalse(CloudLockFallback.shouldWait("CONNECTING", 2))
-        assertFalse(CloudLockFallback.shouldWait("SCANNING", 0))
+        // 0.6.25：扫描中也不再抢发云端补锁
+        assertTrue(CloudLockFallback.shouldWait("SCANNING", 0))
+        assertTrue(CloudLockFallback.shouldWait("DISCOVERING", 2))
+        assertFalse(CloudLockFallback.shouldWait("CONNECTING", CloudLockFallback.MAX_PROBES))
         assertFalse(CloudLockFallback.shouldWait("DISCONNECTED", 0))
+        assertFalse(CloudLockFallback.shouldWait("WAITING", 0))
+        assertFalse(CloudLockFallback.shouldWait("ERROR", 0))
+    }
+
+    /** 同一次离开只开一轮补锁：等待/执行中或被拒后都不因反复断连重开。 */
+    @Test fun opensOnlyOneRoundPerDeparture() {
+        assertTrue(CloudLockFallback.canOpenRound(roundActive = false, blocked = false))
+        assertFalse(CloudLockFallback.canOpenRound(roundActive = true, blocked = false))
+        assertFalse(CloudLockFallback.canOpenRound(roundActive = false, blocked = true))
+        assertFalse(CloudLockFallback.canOpenRound(roundActive = true, blocked = true))
     }
 }

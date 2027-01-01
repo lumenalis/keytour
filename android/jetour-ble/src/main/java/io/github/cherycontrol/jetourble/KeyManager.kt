@@ -58,7 +58,18 @@ object KeyManager {
     @Volatile private var linkGen = 0
     private var lastAutoAt = 0L
     /** 蓝牙断开补上锁的会话令牌：重新连接/断开/再次断开都会作废先前的定时检查。 */
-    private var linkLostLockToken = 0
+    @Volatile private var linkLostLockToken = 0
+    /** 一轮断连补上锁正在等待或执行（防止每次断连都重开新轮）。 */
+    @Volatile private var cloudLockRound = false
+    /** 本次离开已尝试满或车端明确拒绝（车门未关/启动中）；重新连上或解锁成功后恢复。 */
+    @Volatile private var cloudLockBlocked = false
+    /** 最近一次连上（READY）的时间：用于重连后自动上锁保护窗口。 */
+    @Volatile private var readyAt = 0L
+    @Volatile private var nearSeenSinceReady = false
+    @Volatile private var lockGraceLogged = false
+    /** 自动解锁已暂停（车端非远程模式，或连续失败达到上限）；离开近场/重新连上后恢复。 */
+    @Volatile private var unlockBlocked = false
+    @Volatile private var unlockFailCount = 0
     // 0x0e 自动重拉离线钥匙（限频见 KeyRefreshPolicy）
     private val refreshLock = Any()
     @Volatile private var refreshInFlight = false
@@ -323,12 +334,16 @@ object KeyManager {
         }
         keepAlive = true
         linkLostLockToken++
+        cloudLockRound = false
+        cloudLockBlocked = false
         reconnectAttempts = 0
         reconnectPending.set(false)
         preferLowPower = false
         farSince = 0L
         updateAuto(AutoRecovery.State()); fastAvg = 0.0; nearStreak = 0; farStreak = 0
         driveMode = false
+        readyAt = 0L; nearSeenSinceReady = false; lockGraceLogged = false
+        unlockBlocked = false; unlockFailCount = 0; unlockFailRetryAt.set(0L)
         launch(ex, authOnly)
     }
 
@@ -338,6 +353,9 @@ object KeyManager {
         client = null
         try { old?.release() } catch (_: Throwable) {}
         reconnectPending.set(false)
+        // 重新建链：允许重新尝试自动解锁；重连保护窗口重新计时，补上锁的「已尝试/被拒绝」记录保留到真正 READY 或解锁成功
+        readyAt = 0L; nearSeenSinceReady = false; lockGraceLogged = false
+        unlockBlocked = false; unlockFailCount = 0; unlockFailRetryAt.set(0L)
         if (autoState != AutoRecovery.State()) {
             val before = autoState
             updateAuto(AutoRecovery.onLinkReset(before))
@@ -358,6 +376,14 @@ object KeyManager {
                 if (s == JetourBleClient.State.READY) {
                     reconnectAttempts = 0; reconnectPending.set(false)
                     preferLowPower = false; farSince = 0L
+                    // 连上即作废待发的云端补上锁，并恢复本次离开的补锁机会；重连保护窗口重新计时
+                    readyAt = System.currentTimeMillis()
+                    nearSeenSinceReady = false
+                    lockGraceLogged = false
+                    linkLostLockToken++
+                    cloudLockRound = false
+                    cloudLockBlocked = false
+                    unlockBlocked = false; unlockFailCount = 0; unlockFailRetryAt.set(0L)
                 }
                 if (s == JetourBleClient.State.DISCONNECTED || s == JetourBleClient.State.ERROR) {
                     rssi = 0; avg = 0.0; zone = 0
@@ -400,12 +426,16 @@ object KeyManager {
     fun disconnect() {
         keepAlive = false
         linkLostLockToken++
+        cloudLockRound = false
+        cloudLockBlocked = false
         reconnectPending.set(false)
         preferLowPower = false
         farSince = 0L
         linkGen++
         updateAuto(AutoRecovery.State()); fastAvg = 0.0; nearStreak = 0; farStreak = 0
         driveMode = false
+        readyAt = 0L; nearSeenSinceReady = false; lockGraceLogged = false
+        unlockBlocked = false; unlockFailCount = 0; unlockFailRetryAt.set(0L)
         val cl = client
         client = null
         try { cl?.disconnect(); cl?.release() } catch (_: Throwable) {}
@@ -432,6 +462,7 @@ object KeyManager {
                     updateAuto(if (kind == "unlock") AutoRecovery.onUnlockOk(autoState) else AutoRecovery.onLockOk())
                     lastAutoAt = System.currentTimeMillis()
                     applyDriveMode(kind == "unlock", "${name}成功")
+                    if (kind == "unlock") onUnlockConfirmed()
                 }
                 notifyObservers()
                 cb?.invoke(ok, msg)
@@ -440,7 +471,9 @@ object KeyManager {
         val cl = client
         if (cl == null || state != "READY") {
             addLog("$name：BLE 未就绪（$state）→ 官方云端兜底")
-            cloudAction(kind, name) { ok, msg -> done(ok, if (ok) "云端 $msg" else "云端失败：$msg") }
+            cloudAction(kind, name) { ok, cmsg ->
+                done(ok, if (ok) "云端 $cmsg" else "云端失败：${CommandFailure.human(cmsg)}")
+            }
             return
         }
         cl.command(name, cmd1, cmd2, receiptCmd) { ok, msg ->
@@ -448,15 +481,32 @@ object KeyManager {
                 addLog("🎉 ${name}成功（$msg）")
                 done(true, msg)
             } else {
-                addLog("⚠ BLE ${name}失败：$msg")
-                if (OfficialCloud.handler != null) {
+                val human = CommandFailure.human(msg)
+                addLog("⚠ BLE ${name}失败：$human")
+                if (CommandFailure.skipCloudFallback(kind, msg)) {
+                    // 车端明确拒绝（非远程模式 / 上锁时车门未关）：云端结果相同，不再兜底白等一轮
+                    addLog("$name：车端明确拒绝（$human），跳过官方云端兜底")
+                    done(false, human)
+                } else if (OfficialCloud.handler != null) {
                     addLog("$name：BLE 失败 → 官方云端兜底")
-                    cloudAction(kind, name) { cok, cmsg -> done(cok, if (cok) "云端 $cmsg" else "BLE $msg；云端 $cmsg") }
+                    cloudAction(kind, name) { cok, cmsg ->
+                        done(cok, if (cok) "云端 $cmsg" else "BLE $human；云端 ${CommandFailure.human(cmsg)}")
+                    }
                 } else {
-                    done(false, msg)
+                    done(false, human)
                 }
             }
         }
+    }
+
+    /** 已确认解锁（自动/手动/云端）：恢复自动解锁暂停状态，并让下一次离开重新允许云端补上锁。 */
+    private fun onUnlockConfirmed() {
+        unlockBlocked = false
+        unlockFailCount = 0
+        unlockFailRetryAt.set(0L)
+        linkLostLockToken++
+        cloudLockRound = false
+        cloudLockBlocked = false
     }
 
     // ======================= 官方云端控车（兜底/手动） =======================
@@ -482,11 +532,12 @@ object KeyManager {
             }
             cloudBusy = false
             val detail = r.message.ifBlank { "—" }
-            addLog("☁ 官方云端$name：${if (r.ok) "成功" else "未成功"}（$detail）")
+            addLog("☁ 官方云端$name：${if (r.ok) "成功" else "未成功"}（${if (r.ok) detail else CommandFailure.human(detail)}）")
             main.post {
                 if (r.ok) {
                     updateAuto(if (kind == "unlock") AutoRecovery.onUnlockOk(autoState) else AutoRecovery.onLockOk())
                     applyDriveMode(kind == "unlock", "云端${name}成功")
+                    if (kind == "unlock") onUnlockConfirmed()
                 }
                 lastCommand = "云端$name：${if (r.ok) "成功" else "失败"}（$detail）"
                 notifyObservers()
@@ -557,7 +608,13 @@ object KeyManager {
     private fun onLinkLost() {
         val c = cfg ?: return
         if (!CloudLockFallback.armedOnLinkLost(autoState, c.autoEnabled, c.autoLock, keepAlive)) return
+        if (!CloudLockFallback.canOpenRound(cloudLockRound, cloudLockBlocked)) {
+            if (cloudLockRound) addLog("自动：蓝牙再次断开，已有一轮补上锁在等待/执行，不重复开新轮")
+            else addLog("自动：本次离开已尝试过云端补上锁，不再因反复断连重开（重新连上或解锁后恢复）")
+            return
+        }
         val token = ++linkLostLockToken
+        cloudLockRound = true
         addLog("自动：蓝牙断开时车辆处于解锁状态 → ${CloudLockFallback.GRACE_MS / 1000} 秒后若仍未连上，由官方云端补上锁")
         scheduleCloudLock(token, CloudLockFallback.GRACE_MS, 0, 0)
     }
@@ -565,20 +622,35 @@ object KeyManager {
     private fun scheduleCloudLock(token: Int, delayMs: Long, probes: Int, attempts: Int) {
         main.postDelayed({
             if (token != linkLostLockToken || !keepAlive) return@postDelayed
-            if (!CloudLockFallback.stillNeeded(state, autoLockState)) return@postDelayed
-            if (CloudLockFallback.shouldWait(state, probes)) {
-                scheduleCloudLock(token, CloudLockFallback.PROBE_DELAY_MS, probes + 1, attempts)
+            if (!CloudLockFallback.stillNeeded(state, autoLockState)) { cloudLockRound = false; return@postDelayed }
+            // 扫描/连接/发现/握手期间不抢发云端锁车：刚回到车旁先等连上；连上（READY）会立即作废本轮
+            if (CloudLockFallback.isLinking(state)) {
+                if (CloudLockFallback.shouldWait(state, probes)) {
+                    scheduleCloudLock(token, CloudLockFallback.PROBE_DELAY_MS, probes + 1, attempts)
+                } else {
+                    cloudLockRound = false
+                    addLog("自动：蓝牙持续处于重连中（$state），本轮不补上锁；重新连上或下次断连后再判定")
+                }
                 return@postDelayed
             }
-            addLog("自动：蓝牙断开后仍未连上 → 官方云端补上锁")
+            addLog("自动：蓝牙断开后仍未连上（$state）→ 官方云端补上锁")
             cloudAction("lock", "补上锁") { ok, msg ->
+                if (token != linkLostLockToken) return@cloudAction
+                val human = CommandFailure.human(msg)
                 if (ok) {
+                    cloudLockRound = false
                     addLog("✅ 自动：蓝牙断开后已由官方云端补上锁")
+                } else if (CommandFailure.noAutoRetry(msg)) {
+                    cloudLockRound = false
+                    cloudLockBlocked = true
+                    addLog("✗ 自动：蓝牙断开补上锁被车端明确拒绝（$human）；本次离开不再自动补锁，重新连上或解锁后恢复")
                 } else if (attempts + 1 < CloudLockFallback.MAX_ATTEMPTS) {
-                    addLog("⚠ 自动：蓝牙断开补上锁未成功（$msg）→ ${CloudLockFallback.RETRY_MS / 1000} 秒后再试一次")
+                    addLog("⚠ 自动：蓝牙断开补上锁未成功（$human）→ ${CloudLockFallback.RETRY_MS / 1000} 秒后再试一次")
                     if (token == linkLostLockToken) scheduleCloudLock(token, CloudLockFallback.RETRY_MS, 0, attempts + 1)
                 } else {
-                    addLog("✗ 自动：蓝牙断开补上锁仍失败（$msg）；请尽快手动确认车辆已上锁")
+                    cloudLockRound = false
+                    cloudLockBlocked = true
+                    addLog("✗ 自动：蓝牙断开补上锁已尝试 ${attempts + 1} 次仍失败（$human）；本次离开不再自动重试，请手动确认车辆已上锁，重新连上或解锁后恢复")
                 }
             }
         }, delayMs)
@@ -591,28 +663,58 @@ object KeyManager {
         if (!c.autoEnabled || state != "READY" || busy) return
         if (avg == 0.0) return
         val fa = if (fastAvg != 0.0) fastAvg else avg
-        val canUnlock = AutoRecovery.canUnlock(c.autoUnlock, autoState)
+        // 连上后是否见过一次稳定近场（重连保护：见过近场或等够保护时间后才允许自动上锁）
+        if (fa >= c.nearRssi || avg >= c.nearRssi) nearSeenSinceReady = true
+        // 自动解锁暂停后：明显离开近场（带滞回）才恢复，避免在阈值边缘反复触发
+        if (unlockBlocked && AutoUnlockGuard.canRelease(fa, avg, c.nearRssi)) {
+            unlockBlocked = false
+            unlockFailCount = 0
+            unlockFailRetryAt.set(0L)
+            addLog("自动：已离开近场（快均值 ${"%.1f".format(fa)}），恢复走近自动解锁")
+        }
+        val canUnlock = AutoRecovery.canUnlock(c.autoUnlock, autoState) && !unlockBlocked
         val canLock = AutoRecovery.canLock(c.autoLock, autoState)
         val gate = AutoGate.next(nearStreak, farStreak, fa, avg, c.nearRssi, c.farRssi, canUnlock, canLock)
         nearStreak = gate.nearStreak; farStreak = gate.farStreak
-        if (gate.action == null) return
+        val action = gate.action ?: return
         val now = System.currentTimeMillis()
-        val retryAt = unlockFailRetryAt.get()
+        if (action == "lock" && !ReconnectLockGuard.allowLock(now, readyAt, nearSeenSinceReady)) {
+            // 刚连上 RSSI 常偏弱：不立刻判定远离，等稳定近场或保护时间过后再上锁（保留触发进度）
+            farStreak = AutoGate.FAR_CONFIRM - 1
+            if (!lockGraceLogged) {
+                lockGraceLogged = true
+                addLog("自动：重连保护中（连上不足 ${ReconnectLockGuard.GRACE_MS / 1000} 秒且尚未见到稳定近场）→ 暂不自动上锁")
+            }
+            return
+        }
+        val retryAt = if (action == "unlock") unlockFailRetryAt.get() else 0L
         if (retryAt > 0L) {
             // 上次自动解锁失败：只等 2.5 秒就允许重试（不受 12 秒冷却限制）
             if (now < retryAt) return
             unlockFailRetryAt.set(0L)
         } else if (now - lastAutoAt < c.autoCooldownSec * 1000L) return
-        if (gate.action == "unlock") {
+        if (action == "unlock") {
             updateAuto(AutoRecovery.onAutoUnlockStart(autoState))
             lastAutoAt = now
             addLog("自动：RSSI 快均值 ${"%.1f".format(fa)} ≥ ${c.nearRssi} 连续 ${AutoGate.NEAR_CONFIRM} 个样本 → 判定走近，自动解锁")
-            doCommand("自动解锁", 1, 1, 1, "unlock") { ok, _ ->
+            doCommand("自动解锁", 1, 1, 1, "unlock") { ok, msg ->
                 if (!ok) {
                     updateAuto(AutoRecovery.onAutoUnlockFail(autoState))
                     nearStreak = 0
-                    unlockFailRetryAt.set(System.currentTimeMillis() + AUTO_UNLOCK_RETRY_MS)
-                    addLog("自动解锁未成功，已复位走近状态，${AUTO_UNLOCK_RETRY_MS / 1000} 秒后若仍在车旁重试")
+                    val nonRemote = CommandFailure.isNonRemote(msg)
+                    val g = AutoUnlockGuard.onFail(unlockFailCount, nonRemote)
+                    unlockFailCount = g.fails
+                    if (g.blocked) {
+                        unlockBlocked = true
+                        unlockFailRetryAt.set(0L)
+                        val why = if (nonRemote) CommandFailure.human(msg) else "连续失败 ${AutoUnlockGuard.MAX_FAILS} 次（${CommandFailure.human(msg)}）"
+                        addLog("自动解锁已暂停：$why；等离开近场或重新连接后再试")
+                    } else {
+                        unlockFailRetryAt.set(System.currentTimeMillis() + AUTO_UNLOCK_RETRY_MS)
+                        addLog("自动解锁未成功（${CommandFailure.human(msg)}），已复位走近状态，${AUTO_UNLOCK_RETRY_MS / 1000} 秒后若仍在车旁重试（$unlockFailCount/${AutoUnlockGuard.MAX_FAILS}）")
+                    }
+                } else {
+                    unlockBlocked = false; unlockFailCount = 0; unlockFailRetryAt.set(0L)
                 }
             }
         } else {
